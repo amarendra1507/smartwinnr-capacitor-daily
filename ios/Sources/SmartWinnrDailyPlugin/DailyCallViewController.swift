@@ -143,14 +143,16 @@ class DailyCallViewController: UIViewController {
         let id: String
         let url: String
         let displayName: String?
-        // 'pdf' (default) or 'video'. A video resource is rendered natively via
-        // DocumentShareVideoView (AVPlayer on hlsResourceUrl).
+        // 'pdf' (default), 'video' or 'html'. A video resource is rendered natively
+        // via DocumentShareVideoView (AVPlayer on hlsResourceUrl); an html resource
+        // (uploaded HTML package's index.html) via DocumentShareHtmlView (WKWebView).
         let resourceType: String?
         let hlsResourceUrl: String?
         let posterUrl: String?
         let videoId: String?
 
         var isVideo: Bool { return resourceType == "video" }
+        var isHtml: Bool { return resourceType == "html" }
     }
     var sharableResourceItems: [SharableResourceItem] = []
     var currentResourceIndex: Int = 0
@@ -158,11 +160,12 @@ class DailyCallViewController: UIViewController {
     // Document share UI (lazily created only when the mode is activated)
     var pdfContainerView: UIView?
     var pdfDocumentView: DocumentSharePdfView?
-    // The currently-mounted content view (a DocumentSharePdfView OR a
-    // DocumentShareVideoView) filling pdfContainerView. Tracked generically so
+    // The currently-mounted content view (a DocumentSharePdfView, a
+    // DocumentShareVideoView or a DocumentShareHtmlView) filling pdfContainerView. Tracked generically so
     // mounting/unmounting on resource switch is uniform across types.
     var documentContentView: UIView?
     var videoDocumentView: DocumentShareVideoView?
+    var htmlDocumentView: DocumentShareHtmlView?
     // Stored so a resource switch can rebind (PDF) or clear (video) the sidebar.
     var thumbnailListView: DocumentShareThumbnailList?
     // Stored so the layout can be torn down / recolored on type switch.
@@ -198,6 +201,8 @@ class DailyCallViewController: UIViewController {
     // Video sharable-resource callbacks (bridged to `notifyListeners`).
     var onVideoStateChanged: (([String: Any]) -> Void)?
     var onVideoLoadError: ((String) -> Void)?
+    // HTML sharable-resource callback (bridged to `notifyListeners`).
+    var onHtmlLoadError: ((String) -> Void)?
 
     // Page-presentation tracking (documentId / pageNumber / startTime /
     // endTime / timeSpentMs per entry). The app expects the full cumulative

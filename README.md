@@ -24,6 +24,7 @@ npx cap sync
 * [`addListener('pagePresentationTracking', ...)`](#addlistenerpagepresentationtracking-)
 * [`addListener('videoStateChanged', ...)`](#addlistenervideostatechanged-)
 * [`addListener('videoLoadError', ...)`](#addlistenervideoloaderror-)
+* [`addListener('htmlLoadError', ...)`](#addlistenerhtmlloaderror-)
 * [Interfaces](#interfaces)
 
 </docgen-index>
@@ -238,20 +239,41 @@ Fires if a video sharable resource fails to load or play. iOS only.
 --------------------
 
 
+### addListener('htmlLoadError', ...)
+
+```typescript
+addListener(eventName: 'htmlLoadError', listenerFunc: (event: HtmlLoadErrorEvent) => void) => Promise<PluginListenerHandle>
+```
+
+Fires if an HTML sharable resource (`resource_type: 'html'`) fails to load.
+iOS only.
+
+| Param              | Type                                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------- |
+| **`eventName`**    | <code>'htmlLoadError'</code>                                                          |
+| **`listenerFunc`** | <code>(event: <a href="#htmlloaderrorevent">HtmlLoadErrorEvent</a>) =&gt; void</code> |
+
+**Returns:** <code>Promise&lt;<a href="#pluginlistenerhandle">PluginListenerHandle</a>&gt;</code>
+
+**Since:** 3.4.0
+
+--------------------
+
+
 ### Interfaces
 
 
 #### SharableResource
 
-| Prop                   | Type                          | Description                                                                                                                                     | Since |
-| ---------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| **`id`**               | <code>string</code>           |                                                                                                                                                 |       |
-| **`url`**              | <code>string</code>           |                                                                                                                                                 |       |
-| **`display_name`**     | <code>string</code>           |                                                                                                                                                 |       |
-| **`resource_type`**    | <code>'pdf' \| 'video'</code> | Resource kind. Defaults to 'pdf' when omitted (backwards compatible). A 'video' resource is rendered natively (AVPlayer on `hls_resource_url`). | 3.3.0 |
-| **`hls_resource_url`** | <code>string</code>           | For a video resource: the HLS playlist url the native player streams.                                                                           | 3.3.0 |
-| **`poster_url`**       | <code>string</code>           | For a video resource: a poster/thumbnail image url.                                                                                             | 3.3.0 |
-| **`video_id`**         | <code>string</code>           | For a video resource: the Bunny.net video id (metadata).                                                                                        | 3.3.0 |
+| Prop                   | Type                                    | Description                                                                                                                                                                                                                                                                        | Since |
+| ---------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`id`**               | <code>string</code>                     |                                                                                                                                                                                                                                                                                    |       |
+| **`url`**              | <code>string</code>                     |                                                                                                                                                                                                                                                                                    |       |
+| **`display_name`**     | <code>string</code>                     |                                                                                                                                                                                                                                                                                    |       |
+| **`resource_type`**    | <code>'pdf' \| 'video' \| 'html'</code> | Resource kind. Defaults to 'pdf' when omitted (backwards compatible). A 'video' resource is rendered natively (AVPlayer on `hls_resource_url`). An 'html' resource is an uploaded HTML package whose `url` is the served `index.html`; it is rendered in a native WKWebView (iOS). | 3.3.0 |
+| **`hls_resource_url`** | <code>string</code>                     | For a video resource: the HLS playlist url the native player streams.                                                                                                                                                                                                              | 3.3.0 |
+| **`poster_url`**       | <code>string</code>                     | For a video resource: a poster/thumbnail image url.                                                                                                                                                                                                                                | 3.3.0 |
+| **`video_id`**         | <code>string</code>                     | For a video resource: the Bunny.net video id (metadata).                                                                                                                                                                                                                           | 3.3.0 |
 
 
 #### PluginListenerHandle
@@ -327,5 +349,12 @@ Fires if a video sharable resource fails to load or play. iOS only.
 | ----------- | ------------------- |
 | **`error`** | <code>string</code> |
 | **`url`**   | <code>string</code> |
+
+
+#### HtmlLoadErrorEvent
+
+| Prop        | Type                |
+| ----------- | ------------------- |
+| **`error`** | <code>string</code> |
 
 </docgen-api>

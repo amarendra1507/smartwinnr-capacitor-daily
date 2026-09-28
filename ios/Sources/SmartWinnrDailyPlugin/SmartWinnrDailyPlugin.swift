@@ -83,10 +83,11 @@ public class SmartWinnrDailyPlugin: CAPPlugin, CAPBridgedPlugin {
         let coachProfileImageURL = call.getString("coachProfileImageURL")
         // Caller-provided shape:
         //   is_sharable_resources_available: Bool
-        //   sharable_resources: [{ id, url, display_name? }]
+        //   sharable_resources: [{ id, url, display_name?, resource_type? ('pdf' | 'video' | 'html'),
+        //                          hls_resource_url?, poster_url?, video_id? }]
         // We activate document-share mode when the flag is true AND the first
         // sharable resource has a usable URL. The first resource drives the
-        // initial PDF viewer; a selector lets the user switch if count > 1.
+        // initial content view (PDF, video or html); a selector lets the user switch if count > 1.
         let isSharableResourcesAvailable = call.getBool("is_sharable_resources_available") ?? false
         let sharableResourcesRaw = call.getArray("sharable_resources", JSObject.self) ?? []
         let sharableItems: [DailyCallViewController.SharableResourceItem] = sharableResourcesRaw.compactMap { entry in
@@ -183,6 +184,12 @@ public class SmartWinnrDailyPlugin: CAPPlugin, CAPBridgedPlugin {
 
             viewController.onVideoLoadError = { [weak self] error in
                 self?.notifyListeners("videoLoadError", data: [
+                    "error": error
+                ])
+            }
+
+            viewController.onHtmlLoadError = { [weak self] error in
+                self?.notifyListeners("htmlLoadError", data: [
                     "error": error
                 ])
             }

@@ -317,14 +317,17 @@ extension DailyCallViewController {
         guard index >= 0, index < sharableResourceItems.count else { return "Document" }
         let item = sharableResourceItems[index]
         if let name = item.displayName, !name.isEmpty { return name }
-        return item.isVideo ? "Video \(index + 1)" : "Document \(index + 1)"
+        if item.isVideo { return "Video \(index + 1)" }
+        if item.isHtml { return "Content \(index + 1)" }
+        return "Document \(index + 1)"
     }
 
-    /// Name with a leading ▶ glyph for video — used only by the pre-iOS-14
+    /// Name with a leading ▶ (video) / </> (html) glyph — used only by the pre-iOS-14
     /// action-sheet fallback, which can't show per-item icons.
     private func displayTitle(for index: Int) -> String {
         guard index >= 0, index < sharableResourceItems.count else { return "Document" }
-        let prefix = sharableResourceItems[index].isVideo ? "▶ " : ""
+        let item = sharableResourceItems[index]
+        let prefix = item.isVideo ? "▶ " : (item.isHtml ? "</> " : "")
         return prefix + resourceName(for: index)
     }
 
@@ -375,7 +378,7 @@ extension DailyCallViewController {
             docShareBackdrop.bottomAnchor.constraint(equalTo: controlsRow.topAnchor, constant: 0),
         ])
 
-        // 3. The active content view (PDF or video) is created in mountContent(),
+        // 3. The active content view (PDF, video or html) is created in mountContent(),
         //    which the layout calls once the scaffolding below is in place.
 
         // 4. No custom floating video tile inside the doc-share UI — the
@@ -481,7 +484,7 @@ extension DailyCallViewController {
         pdfContainer.bringSubviewToFront(drawer)
         pdfContainer.bringSubviewToFront(topBar)
 
-        // 6. Activate the container constraints. The content view (PDF or video)
+        // 6. Activate the container constraints. The content view (PDF, video or html)
         //    is pinned inside the container by mountContent().
         NSLayoutConstraint.activate([
             pdfContainer.topAnchor.constraint(equalTo: newTimerLabel.bottomAnchor, constant: 10),
@@ -512,7 +515,7 @@ extension DailyCallViewController {
             indicator.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
         ])
 
-        // 7. Mount the active resource's content (PDF or video) and fade in.
+        // 7. Mount the active resource's content (PDF, video or html) and fade in.
         pdfContainer.alpha = 0
         mountContent(at: currentResourceIndex)
         UIView.animate(withDuration: 0.35) {
@@ -520,7 +523,7 @@ extension DailyCallViewController {
         }
     }
 
-    // MARK: - Content mounting (PDF or video)
+    // MARK: - Content mounting (PDF, video or html)
 
     func activeResourceIsVideo() -> Bool {
         guard currentResourceIndex >= 0, currentResourceIndex < sharableResourceItems.count else { return false }
@@ -529,7 +532,7 @@ extension DailyCallViewController {
 
     /// Mounts (or swaps in) the content view for the resource at `index` inside
     /// the shared container, finalizing/removing any outgoing content first and
-    /// toggling the PDF-only chrome (sidebar / page pill) for video resources.
+    /// toggling the PDF-only chrome (sidebar / page pill) for video/html resources.
     private func mountContent(at index: Int) {
         guard let container = pdfContainerView else { return }
         guard index >= 0, index < sharableResourceItems.count else {
@@ -541,11 +544,13 @@ extension DailyCallViewController {
         // Finalize + remove any outgoing content.
         pdfDocumentView?.finalizeTracking()
         videoDocumentView?.finalizePlayback()
+        htmlDocumentView?.finalizeContent()
         closeActivePagePresentationEntry()
         documentContentView?.removeFromSuperview()
         documentContentView = nil
         pdfDocumentView = nil
         videoDocumentView = nil
+        htmlDocumentView = nil
         pdfContentLeadingConstraint = nil
 
         currentResourceIndex = index
@@ -553,7 +558,9 @@ extension DailyCallViewController {
         documentTitle = item.displayName
         updateResourceSelectorTitle()
 
-        if item.isVideo {
+        if item.isHtml {
+            mountHtmlContent(item: item, container: container)
+        } else if item.isVideo {
             mountVideoContent(item: item, container: container)
         } else {
             mountPdfContent(item: item, container: container)
@@ -638,8 +645,33 @@ extension DailyCallViewController {
         video.attach(to: self)
     }
 
+    private func mountHtmlContent(item: SharableResourceItem, container: UIView) {
+        setPdfChromeHidden(true)
+        guard let url = URL(string: item.url) else {
+            onHtmlLoadError?("Invalid html url")
+            return
+        }
+        let html = DocumentShareHtmlView(url: url)
+        html.translatesAutoresizingMaskIntoConstraints = false
+        html.onLoadError = { [weak self] message in self?.onHtmlLoadError?(message) }
+        container.addSubview(html)
+        self.htmlDocumentView = html
+        self.documentContentView = html
+
+        NSLayoutConstraint.activate([
+            html.topAnchor.constraint(equalTo: container.topAnchor),
+            html.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            html.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            html.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        html.load()
+        // An HTML package is a single "page": track its dwell time as page 1 so
+        // it appears in pagePresentationTracking alongside PDF pages.
+        recordPagePresentation(pageNumber: 1)
+    }
+
     /// Hides/shows the PDF-only chrome (sidebar toggle, sidebar, page pill) — a
-    /// video resource has none of these. Also closes the sidebar if it was open.
+    /// video or html resource has none of these. Also closes the sidebar if it was open.
     private func setPdfChromeHidden(_ hidden: Bool) {
         thumbnailToggleButton?.isHidden = hidden
         thumbnailStripView?.isHidden = hidden
@@ -877,7 +909,9 @@ extension DailyCallViewController {
     private func makeResourceMenu() -> UIMenu {
         let actions: [UIAction] = sharableResourceItems.enumerated().map { (idx, item) in
             let name = resourceName(for: idx)
-            let icon = UIImage(systemName: item.isVideo ? "play.rectangle.fill" : "doc.text.fill")
+            let symbol = item.isVideo ? "play.rectangle.fill"
+                : (item.isHtml ? "chevron.left.forwardslash.chevron.right" : "doc.text.fill")
+            let icon = UIImage(systemName: symbol)
             return UIAction(
                 title: name,
                 image: icon,
@@ -912,9 +946,9 @@ extension DailyCallViewController {
     }
 
     /// Switches the presented resource. Delegates to `mountContent`, which
-    /// finalizes/removes the outgoing content (PDF or video) and mounts the new
+    /// finalizes/removes the outgoing content (PDF, video or html) and mounts the new
     /// one, toggling the PDF-only chrome as needed. Works across type changes
-    /// (PDF <-> video).
+    /// (PDF <-> video <-> html).
     private func switchToResource(at index: Int) {
         guard index != currentResourceIndex else { return }
         guard index >= 0, index < sharableResourceItems.count else { return }
@@ -930,6 +964,7 @@ extension DailyCallViewController {
     func finalizeDocumentShareTracking() {
         pdfDocumentView?.finalizeTracking()
         videoDocumentView?.finalizePlayback()
+        htmlDocumentView?.finalizeContent()
         closeActivePagePresentationEntry()
     }
 

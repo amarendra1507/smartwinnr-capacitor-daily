@@ -41,11 +41,13 @@ export interface SharableResource {
   display_name?: string;
   /**
    * Resource kind. Defaults to 'pdf' when omitted (backwards compatible). A
-   * 'video' resource is rendered natively (AVPlayer on `hls_resource_url`).
+   * 'video' resource is rendered natively (AVPlayer on `hls_resource_url`). An
+   * 'html' resource is an uploaded HTML package whose `url` is the served
+   * `index.html`; it is rendered in a native WKWebView (iOS).
    *
    * @since 3.3.0
    */
-  resource_type?: 'pdf' | 'video';
+  resource_type?: 'pdf' | 'video' | 'html';
   /**
    * For a video resource: the HLS playlist url the native player streams.
    *
@@ -80,6 +82,10 @@ export interface VideoStateChangedEvent {
 export interface VideoLoadErrorEvent {
   error: string;
   url?: string;
+}
+
+export interface HtmlLoadErrorEvent {
+  error: string;
 }
 
 export interface SmartWinnrDailyPlugin {
@@ -199,5 +205,15 @@ export interface SmartWinnrDailyPlugin {
   addListener(
     eventName: 'videoLoadError',
     listenerFunc: (event: VideoLoadErrorEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  /**
+   * Fires if an HTML sharable resource (`resource_type: 'html'`) fails to load.
+   * iOS only.
+   *
+   * @since 3.4.0
+   */
+  addListener(
+    eventName: 'htmlLoadError',
+    listenerFunc: (event: HtmlLoadErrorEvent) => void,
   ): Promise<PluginListenerHandle>;
 }
