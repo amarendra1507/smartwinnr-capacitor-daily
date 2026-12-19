@@ -5,10 +5,11 @@
 //  Pre-broadcast informational popup shown before iOS surfaces
 //  `RPSystemBroadcastPickerView` when a document-share session begins.
 //  Parity with the web `showInlineSharePromptAlert` flow, presented as a
-//  centered LIGHT popup card over a dimmed backdrop.
+//  centered white alert card (web alert/sheet look) over a dimmed backdrop,
+//  coloured from the org theme (`CallStyle`).
 //
 //  Design goals — idiot-proof, zero ambiguity:
-//    - ONE obviously-tappable action: the gradient CTA pulses + glows so
+//    - ONE obviously-tappable action: the primary pill CTA pulses + glows so
 //      there's no doubt which button starts the flow.
 //    - The "Not now" option is a quiet plain-text secondary so it can't be
 //      mistaken for the primary action.
@@ -24,7 +25,7 @@
 //    - .retry    shown by the recovery flow if the broadcast never started
 //                (e.g. the user cancelled Apple's picker)
 //
-//  (Copy is hardcoded English for now; it will be made translatable later.)
+//  All copy goes through `L10n`, keyed by the English text below.
 //
 
 import UIKit
@@ -32,37 +33,6 @@ import UIKit
 protocol DocumentSharePromptDelegate: AnyObject {
     func documentSharePromptDidConfirm()
     func documentSharePromptDidCancel()
-}
-
-/// A UIView whose backing layer is a gradient — auto-resizes with Auto Layout
-/// (no manual frame juggling), used for the icon badge and the steps card.
-final class GradientBackedView: UIView {
-    override class var layerClass: AnyClass { CAGradientLayer.self }
-    var gradientLayer: CAGradientLayer { layer as! CAGradientLayer }
-}
-
-/// A gradient-filled button. The gradient is a sublayer kept in sync with the
-/// button's bounds/cornerRadius so titles and touch handling stay intact.
-final class GradientButton: UIButton {
-    private let gradient = CAGradientLayer()
-
-    var gradientColors: [CGColor] = [] {
-        didSet { gradient.colors = gradientColors }
-    }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        gradient.startPoint = CGPoint(x: 0, y: 0.5)
-        gradient.endPoint = CGPoint(x: 1, y: 0.5)
-        layer.insertSublayer(gradient, at: 0)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        gradient.frame = bounds
-        gradient.cornerRadius = layer.cornerRadius
-    }
 }
 
 final class DocumentSharePromptViewController: UIViewController {
@@ -75,63 +45,55 @@ final class DocumentSharePromptViewController: UIViewController {
     weak var delegate: DocumentSharePromptDelegate?
     var mode: Mode = .initial
 
-    private weak var ctaButton: GradientButton?
+    private weak var ctaButton: UIButton?
     // Kept so viewDidLayoutSubviews can pin their preferredMaxLayoutWidth to the
     // real laid-out width — otherwise a multiline label inside the scroll view
     // can size its height at the wrong width and clip the last line.
     private weak var promptTitleLabel: UILabel?
     private weak var promptIntroLabel: UILabel?
 
-    // Light palette + a modern indigo→violet gradient for accents.
-    private enum Palette {
-        static let backdrop = UIColor.black.withAlphaComponent(0.45)
-        static let accent = UIColor(red: 0.0, green: 0.0, blue: 0.788, alpha: 1.0) // brand blue #0000C9
-        static let gradientStart = UIColor(red: 0.0, green: 0.0, blue: 0.788, alpha: 1.0) // #0000C9
-        static let gradientEnd = UIColor(red: 0.20, green: 0.20, blue: 0.90, alpha: 1.0) // brighter tint for depth
-        static let card = UIColor.white
-        static let stepTint = UIColor(red: 0.95, green: 0.95, blue: 1.0, alpha: 1.0)
-        static let textPrimary = UIColor(red: 0.12, green: 0.14, blue: 0.22, alpha: 1.0)
-        static let textSecondary = UIColor(red: 0.36, green: 0.40, blue: 0.48, alpha: 1.0)
-        static let textTertiary = UIColor(red: 0.55, green: 0.58, blue: 0.65, alpha: 1.0)
-        static let hairline = UIColor(red: 0.85, green: 0.86, blue: 0.90, alpha: 1.0)
-    }
+    // Org theme accent; neutrals are the web alert's (#1f2937 / #4b5563).
+    private var primary: UIColor { CallStyle.theme.primary }
+    private var onPrimary: UIColor { CallStyle.theme.primaryContrast }
+    private let textTertiary = CallTheme.textMuted.withAlphaComponent(0.8)
+    private let hairline = CallTheme.textDark.withAlphaComponent(0.08)
 
     // Copy shared across both modes. NOTE: the session recording runs
     // automatically from the moment the user joins — this step is only about
     // SHARING the screen so what the user presents is captured with the session.
     // Copy must not imply that recording starts here.
     private enum Copy {
-        static let stepsCaption = "ON THE NEXT SCREEN, JUST:"
-        static let step1 = "Make sure \u{201C}ScreenBroadcast\u{201D} is ticked"
-        static let step2 = "Tap \u{201C}Start Sharing\u{201D}"
+        static var stepsCaption: String { L10n("ON THE NEXT SCREEN, JUST:") }
+        static var step1: String { L10n("Make sure \u{201C}ScreenBroadcast\u{201D} is ticked") }
+        static var step2: String { L10n("Tap \u{201C}Start Sharing\u{201D}") }
         // After the broadcast starts iOS shows a red recording indicator at the
         // top (and the timer starts) — it never says "sharing started". Apple's
         // sharing box can linger, so tapping the dimmed area outside it dismisses
         // it and returns the user to the role play.
-        static let step3 = "Once you see the red recording dot at the top of the screen, tap the greyed-out area outside the box to close it and return to your role play"
-        static let guidance = "Your whole screen is shared, so turn on Do Not Disturb to avoid interruptions."
-        static let privacy = "Your screen is shared only during this role play and stops when you end the session."
-        static let notNow = "Not now"
-        static let mockStartButton = "Start Sharing"
+        static var step3: String { L10n("Once you see the red recording dot at the top of the screen, tap the greyed-out area outside the box to close it and return to your role play") }
+        static var guidance: String { L10n("Your whole screen is shared, so turn on Do Not Disturb to avoid interruptions.") }
+        static var privacy: String { L10n("Your screen is shared only during this role play and stops when you end the session.") }
+        static var notNow: String { L10n("Not now") }
+        static var mockStartButton: String { L10n("Start Sharing") }
     }
 
     // Mode-dependent copy.
     private var titleText: String {
-        mode == .retry ? "Let\u{2019}s try that again" : "Ready to Share Your Screen"
+        mode == .retry ? L10n("Let\u{2019}s try that again") : L10n("Ready to Share Your Screen")
     }
     private var introText: String {
         mode == .retry
-            ? "Screen sharing didn\u{2019}t start, so what you present isn\u{2019}t being shared yet. This role play needs your screen shared so the avatar can follow along."
-            : "This role play uses a shareable document, so please share your screen. That way the avatar can follow what you present and your session is captured correctly."
+            ? L10n("Screen sharing didn\u{2019}t start, so what you present isn\u{2019}t being shared yet. This role play needs your screen shared so the avatar can follow along.")
+            : L10n("This role play uses a shareable document, so please share your screen. That way the avatar can follow what you present and your session is captured correctly.")
     }
     private var ctaText: String {
-        mode == .retry ? "Try again" : "Share Screen to Continue"
+        mode == .retry ? L10n("Try again") : L10n("Share Screen to Continue")
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         isModalInPresentation = true
-        view.backgroundColor = Palette.backdrop
+        view.backgroundColor = CallTheme.glass(0.55)
         setupUI()
     }
 
@@ -180,15 +142,15 @@ final class DocumentSharePromptViewController: UIViewController {
         let shadowView = UIView()
         shadowView.backgroundColor = .clear
         shadowView.layer.shadowColor = UIColor.black.cgColor
-        shadowView.layer.shadowOpacity = 0.25
+        shadowView.layer.shadowOpacity = 0.28
         shadowView.layer.shadowRadius = 24
         shadowView.layer.shadowOffset = CGSize(width: 0, height: 8)
         shadowView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(shadowView)
 
         let card = UIView()
-        card.backgroundColor = Palette.card
-        card.layer.cornerRadius = 24
+        card.backgroundColor = .white
+        card.layer.cornerRadius = 18
         card.layer.masksToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
         shadowView.addSubview(card)
@@ -202,8 +164,8 @@ final class DocumentSharePromptViewController: UIViewController {
 
         let titleLabel = UILabel()
         titleLabel.text = titleText
-        titleLabel.font = .systemFont(ofSize: 21, weight: .bold)
-        titleLabel.textColor = Palette.textPrimary
+        titleLabel.font = .systemFont(ofSize: 18, weight: .semibold)
+        titleLabel.textColor = CallTheme.textDark
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
         titleLabel.lineBreakMode = .byWordWrapping
@@ -211,8 +173,8 @@ final class DocumentSharePromptViewController: UIViewController {
 
         let introLabel = UILabel()
         introLabel.text = introText
-        introLabel.font = .systemFont(ofSize: 15, weight: .regular)
-        introLabel.textColor = Palette.textSecondary
+        introLabel.font = .systemFont(ofSize: 14, weight: .regular)
+        introLabel.textColor = CallTheme.textMuted
         introLabel.textAlignment = .center
         introLabel.numberOfLines = 0
         introLabel.lineBreakMode = .byWordWrapping
@@ -227,32 +189,35 @@ final class DocumentSharePromptViewController: UIViewController {
         let guidanceLabel = UILabel()
         guidanceLabel.text = Copy.guidance
         guidanceLabel.font = .systemFont(ofSize: 12, weight: .regular)
-        guidanceLabel.textColor = Palette.textTertiary
+        guidanceLabel.textColor = textTertiary
         guidanceLabel.textAlignment = .center
         guidanceLabel.numberOfLines = 0
 
         let privacyRow = makePrivacyRow()
 
-        // The ONE unmistakable action: gradient fill + soft glow + pulse.
-        let cta = GradientButton(type: .system)
-        cta.gradientColors = [Palette.gradientStart.cgColor, Palette.gradientEnd.cgColor]
+        // The ONE unmistakable action: primary pill + soft glow + pulse.
+        let cta = UIButton(type: .system)
+        cta.backgroundColor = primary
         cta.setTitle(ctaText, for: .normal)
-        cta.setTitleColor(.white, for: .normal)
-        cta.titleLabel?.font = .systemFont(ofSize: 17, weight: .bold)
-        cta.layer.cornerRadius = 15
-        cta.layer.shadowColor = Palette.accent.cgColor
-        cta.layer.shadowOpacity = 0.45
-        cta.layer.shadowRadius = 14
+        cta.setTitleColor(onPrimary, for: .normal)
+        cta.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        cta.titleLabel?.adjustsFontSizeToFitWidth = true
+        cta.titleLabel?.minimumScaleFactor = 0.8
+        cta.contentEdgeInsets = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20)
+        cta.layer.cornerRadius = 25
+        cta.layer.shadowColor = primary.cgColor
+        cta.layer.shadowOpacity = 0.35
+        cta.layer.shadowRadius = 12
         cta.layer.shadowOffset = CGSize(width: 0, height: 6)
         cta.addTarget(self, action: #selector(ctaTapped), for: .touchUpInside)
         cta.translatesAutoresizingMaskIntoConstraints = false
-        cta.heightAnchor.constraint(equalToConstant: 54).isActive = true
+        cta.heightAnchor.constraint(equalToConstant: 50).isActive = true
         self.ctaButton = cta
 
         // Quiet secondary — plain text, no fill, clearly not the main action.
         let notNowButton = UIButton(type: .system)
         notNowButton.setTitle(Copy.notNow, for: .normal)
-        notNowButton.setTitleColor(Palette.textTertiary, for: .normal)
+        notNowButton.setTitleColor(CallTheme.textMuted, for: .normal)
         notNowButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
         notNowButton.addTarget(self, action: #selector(notNowTapped), for: .touchUpInside)
         notNowButton.translatesAutoresizingMaskIntoConstraints = false
@@ -305,27 +270,25 @@ final class DocumentSharePromptViewController: UIViewController {
         ])
     }
 
-    /// Rounded gradient icon badge at the top for a modern, designed feel.
+    /// Soft primary-tinted icon badge at the top of the card.
     private func makeIconBadge() -> UIView {
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
-        let badge = GradientBackedView()
+        let badge = UIView()
         badge.translatesAutoresizingMaskIntoConstraints = false
-        badge.gradientLayer.colors = [Palette.gradientStart.cgColor, Palette.gradientEnd.cgColor]
-        badge.gradientLayer.startPoint = CGPoint(x: 0, y: 0)
-        badge.gradientLayer.endPoint = CGPoint(x: 1, y: 1)
-        badge.layer.cornerRadius = 18
+        badge.backgroundColor = primary.withAlphaComponent(0.1)
+        badge.layer.cornerRadius = 28
         badge.layer.masksToBounds = true
-        badge.widthAnchor.constraint(equalToConstant: 60).isActive = true
-        badge.heightAnchor.constraint(equalToConstant: 60).isActive = true
+        badge.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        badge.heightAnchor.constraint(equalToConstant: 56).isActive = true
 
         let icon = UIImageView(image: UIImage(systemName: "airplayvideo"))
-        icon.tintColor = .white
+        icon.tintColor = primary
         icon.contentMode = .scaleAspectFit
         icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        icon.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 28).isActive = true
         badge.addSubview(icon)
         NSLayoutConstraint.activate([
             icon.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
@@ -345,7 +308,7 @@ final class DocumentSharePromptViewController: UIViewController {
     /// is shared and for how long.
     private func makePrivacyRow() -> UIView {
         let lock = UIImageView(image: UIImage(systemName: "lock.fill"))
-        lock.tintColor = Palette.textTertiary
+        lock.tintColor = textTertiary
         lock.contentMode = .scaleAspectFit
         lock.translatesAutoresizingMaskIntoConstraints = false
         lock.widthAnchor.constraint(equalToConstant: 14).isActive = true
@@ -355,7 +318,7 @@ final class DocumentSharePromptViewController: UIViewController {
         let label = UILabel()
         label.text = Copy.privacy
         label.font = .systemFont(ofSize: 12, weight: .regular)
-        label.textColor = Palette.textTertiary
+        label.textColor = textTertiary
         label.numberOfLines = 0
 
         let row = UIStackView(arrangedSubviews: [lock, label])
@@ -373,13 +336,11 @@ final class DocumentSharePromptViewController: UIViewController {
     /// step so they read as "here's what it'll look like", never as the action
     /// to tap right now.
     private func makeStepsGuide() -> UIView {
-        let card = GradientBackedView()
-        card.gradientLayer.colors = [UIColor.white.cgColor, Palette.stepTint.cgColor]
-        card.gradientLayer.startPoint = CGPoint(x: 0, y: 0)
-        card.gradientLayer.endPoint = CGPoint(x: 1, y: 1)
-        card.layer.cornerRadius = 16
+        let card = UIView()
+        card.backgroundColor = CallTheme.pageBackground
+        card.layer.cornerRadius = 14
         card.layer.borderWidth = 1
-        card.layer.borderColor = Palette.hairline.cgColor
+        card.layer.borderColor = hairline.cgColor
         card.layer.masksToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
 
@@ -389,7 +350,7 @@ final class DocumentSharePromptViewController: UIViewController {
             attributes: [.kern: 0.8]
         )
         caption.font = .systemFont(ofSize: 11, weight: .bold)
-        caption.textColor = Palette.textTertiary
+        caption.textColor = textTertiary
 
         let step1 = makeStepRow(number: 1, text: Copy.step1, accessory: makeExtensionChip())
         let step2 = makeStepRow(number: 2, text: Copy.step2, accessory: makeStartPill())
@@ -418,7 +379,7 @@ final class DocumentSharePromptViewController: UIViewController {
         let label = UILabel()
         label.text = text
         label.font = .systemFont(ofSize: 14, weight: .medium)
-        label.textColor = Palette.textPrimary
+        label.textColor = CallTheme.textDark
         label.numberOfLines = 0
         label.lineBreakMode = .byWordWrapping
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -445,7 +406,7 @@ final class DocumentSharePromptViewController: UIViewController {
     /// Step 3 illustrative chip: a small "tap outside" hint icon.
     private func makeTapHintChip() -> UIView {
         let icon = UIImageView(image: UIImage(systemName: "hand.tap.fill"))
-        icon.tintColor = Palette.accent
+        icon.tintColor = primary
         icon.contentMode = .scaleAspectFit
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
@@ -453,13 +414,11 @@ final class DocumentSharePromptViewController: UIViewController {
         return icon
     }
 
-    /// Small gradient number badge (1, 2, …).
+    /// Small primary number badge (1, 2, …).
     private func makeStepNumber(_ number: Int) -> UIView {
-        let badge = GradientBackedView()
+        let badge = UIView()
         badge.translatesAutoresizingMaskIntoConstraints = false
-        badge.gradientLayer.colors = [Palette.gradientStart.cgColor, Palette.gradientEnd.cgColor]
-        badge.gradientLayer.startPoint = CGPoint(x: 0, y: 0)
-        badge.gradientLayer.endPoint = CGPoint(x: 1, y: 1)
+        badge.backgroundColor = primary
         badge.layer.cornerRadius = 12
         badge.layer.masksToBounds = true
         badge.widthAnchor.constraint(equalToConstant: 24).isActive = true
@@ -469,7 +428,7 @@ final class DocumentSharePromptViewController: UIViewController {
         let label = UILabel()
         label.text = "\(number)"
         label.font = .systemFont(ofSize: 13, weight: .bold)
-        label.textColor = .white
+        label.textColor = onPrimary
         label.textAlignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
         badge.addSubview(label)
@@ -502,19 +461,17 @@ final class DocumentSharePromptViewController: UIViewController {
             iv.layer.masksToBounds = true
             appIcon = iv
         } else {
-            // Fallback: a drawn blue tile with "S", close to the real glyph.
-            let tile = GradientBackedView()
+            // Fallback: a drawn primary tile with "S", close to the real glyph.
+            let tile = UIView()
             tile.translatesAutoresizingMaskIntoConstraints = false
-            tile.gradientLayer.colors = [Palette.gradientStart.cgColor, Palette.gradientEnd.cgColor]
-            tile.gradientLayer.startPoint = CGPoint(x: 0, y: 0)
-            tile.gradientLayer.endPoint = CGPoint(x: 1, y: 1)
+            tile.backgroundColor = primary
             tile.layer.cornerRadius = 5
             tile.layer.masksToBounds = true
 
             let letter = UILabel()
             letter.text = "S"
             letter.font = .boldSystemFont(ofSize: 13)
-            letter.textColor = .white
+            letter.textColor = onPrimary
             letter.textAlignment = .center
             letter.translatesAutoresizingMaskIntoConstraints = false
             tile.addSubview(letter)
@@ -528,7 +485,7 @@ final class DocumentSharePromptViewController: UIViewController {
         appIcon.heightAnchor.constraint(equalToConstant: 22).isActive = true
 
         let check = UIImageView(image: UIImage(systemName: "checkmark"))
-        check.tintColor = Palette.accent
+        check.tintColor = primary
         check.contentMode = .scaleAspectFit
         check.translatesAutoresizingMaskIntoConstraints = false
         check.widthAnchor.constraint(equalToConstant: 14).isActive = true
@@ -542,22 +499,20 @@ final class DocumentSharePromptViewController: UIViewController {
         return chip
     }
 
-    /// Step 2 illustrative chip: a SMALL gradient "Start Broadcast" pill —
+    /// Step 2 illustrative chip: a SMALL primary "Start Sharing" pill —
     /// mirrors the button the user will tap, but small and inside the step so
     /// it never competes with the real CTA below.
     private func makeStartPill() -> UIView {
-        let pill = GradientBackedView()
+        let pill = UIView()
         pill.translatesAutoresizingMaskIntoConstraints = false
-        pill.gradientLayer.colors = [Palette.gradientStart.cgColor, Palette.gradientEnd.cgColor]
-        pill.gradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
-        pill.gradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
-        pill.layer.cornerRadius = 10
+        pill.backgroundColor = primary
+        pill.layer.cornerRadius = 11
         pill.layer.masksToBounds = true
 
         let label = UILabel()
         label.text = Copy.mockStartButton
         label.font = .systemFont(ofSize: 11, weight: .semibold)
-        label.textColor = .white
+        label.textColor = onPrimary
         label.translatesAutoresizingMaskIntoConstraints = false
         pill.addSubview(label)
         NSLayoutConstraint.activate([

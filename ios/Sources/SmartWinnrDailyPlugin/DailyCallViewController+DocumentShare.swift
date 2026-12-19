@@ -3,10 +3,11 @@
 //  SmartwinnrCapacitorDaily
 //
 //  Document-share mode: activated only when `joinCall` is called with
-//  `isDocumentShareEnabled: true` (+ a `documentUrl`). In this mode the PDF
-//  fills the content area and the user/AI video tiles become small
-//  draggable floating PiP overlays. Device-screen recording is requested
-//  via `RPSystemBroadcastPickerView` (one-tap Apple system prompt).
+//  `isDocumentShareEnabled: true` (+ a `documentUrl`). In this mode the
+//  document (PDF, video or html) fills the area between the call bar and the
+//  dock as a light card on the themed stage; the video tiles stay mounted but
+//  covered (the native PiP needs them in the window). Device-screen recording
+//  is requested via `RPSystemBroadcastPickerView` (one-tap Apple system prompt).
 //
 //  Nothing in this file runs unless the flag is true — the default call UI
 //  path is untouched.
@@ -15,23 +16,27 @@
 import UIKit
 import PDFKit
 
-/// Shared visual style for the document-share HUD controls. Light "floating
-/// chip" look: a near-white capsule with dark text, a hairline border and a
-/// soft shadow — reads cleanly over both the white PDF and a dark video (much
-/// nicer than the old solid-black pills).
+/// Shared visual style for the document-share HUD controls. Dark frosted-glass
+/// pills with white text, like the call bar and dock over the themed stage
+/// (web: rgba(15,23,42,.38–.62), 1px white/16% border, fully rounded); the
+/// org primary marks the active state.
 enum DocumentShareStyle {
-    static let hudText = UIColor(white: 0.13, alpha: 1.0)
-    static let hudFill = UIColor.white.withAlphaComponent(0.96)
-    static let hudBorder = UIColor(white: 0, alpha: 0.10)
+    static let hudText = UIColor.white
+    static let hudFill = CallTheme.glass(0.62)
+    static let hudBorder = CallTheme.whiteAlpha(0.16)
+
+    /// Light surface the document sits on (web `.pdf-pane`).
+    static let documentSurface = CallTheme.pageBackground
+    static let documentCornerRadius: CGFloat = 16
 
     private static func applyChrome(_ b: UIButton, cornerRadius: CGFloat) {
         b.layer.cornerRadius = cornerRadius
-        b.layer.borderWidth = 0.5
+        b.layer.borderWidth = 1
         b.layer.borderColor = hudBorder.cgColor
         b.layer.masksToBounds = false
         b.layer.shadowColor = UIColor.black.cgColor
         b.layer.shadowOpacity = 0.18
-        b.layer.shadowRadius = 5
+        b.layer.shadowRadius = 6
         b.layer.shadowOffset = CGSize(width: 0, height: 2)
     }
 
@@ -47,9 +52,18 @@ enum DocumentShareStyle {
         return b
     }
 
-    /// The resource selector: same floating-chip look plus a trailing chevron so
-    /// it reads as a dropdown. Uses UIButton.Configuration on iOS 15+ and
-    /// degrades to a classic styled button below that.
+    /// Active pill (e.g. the open sidebar toggle): primary fill instead of glass.
+    static func setPillActive(_ b: UIButton, active: Bool) {
+        let theme = CallStyle.theme
+        b.backgroundColor = active ? theme.primary : hudFill
+        b.setTitleColor(active ? theme.primaryContrast : hudText, for: .normal)
+        b.tintColor = active ? theme.primaryContrast : hudText
+        b.layer.borderColor = (active ? theme.primary : hudBorder).cgColor
+    }
+
+    /// The resource selector: same glass pill plus a trailing chevron so it
+    /// reads as a dropdown. Uses UIButton.Configuration on iOS 15+ and degrades
+    /// to a classic styled button below that.
     static func selectorButton() -> UIButton {
         let b = UIButton(type: .system)
         b.translatesAutoresizingMaskIntoConstraints = false
@@ -90,8 +104,8 @@ enum DocumentShareStyle {
 
 /// Vertical thumbnail sidebar for a PDFView — renders each page as a
 /// thumbnail with a "Page N" label beneath, highlights the current page,
-/// and jumps the PDFView when a thumbnail is tapped. Matches the iOS /
-/// macOS Preview sidebar look.
+/// and jumps the PDFView when a thumbnail is tapped. Sits on the dark glass
+/// sidebar, so labels are white and the current page is ringed in primary.
 final class DocumentShareThumbnailList: UIView {
 
     weak var pdfView: PDFView? {
@@ -172,9 +186,9 @@ final class DocumentShareThumbnailList: UIView {
         let frame = UIView()
         frame.translatesAutoresizingMaskIntoConstraints = false
         frame.backgroundColor = .white
-        frame.layer.borderColor = UIColor(white: 0.72, alpha: 1.0).cgColor
+        frame.layer.borderColor = Self.unselectedBorder.cgColor
         frame.layer.borderWidth = 1
-        frame.layer.cornerRadius = 3
+        frame.layer.cornerRadius = 6
         frame.clipsToBounds = true
         cell.addSubview(frame)
 
@@ -186,8 +200,8 @@ final class DocumentShareThumbnailList: UIView {
 
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
-        label.text = "Page \(pageIndex + 1)"
-        label.textColor = UIColor(white: 0.35, alpha: 1.0)
+        label.text = L10n("Page {{number}}", ["number": "\(pageIndex + 1)"])
+        label.textColor = CallTheme.whiteAlpha(0.72)
         label.font = UIFont.systemFont(ofSize: 11, weight: .medium)
         label.textAlignment = .center
         cell.addSubview(label)
@@ -255,15 +269,21 @@ final class DocumentShareThumbnailList: UIView {
         setSelected(index: idx)
     }
 
+    private static let unselectedBorder = CallTheme.whiteAlpha(0.24)
+
     private func setSelected(index: Int) {
         selectedIndex = index
         for (i, cell) in cells.enumerated() {
             guard let frame = cell.subviews.first else { continue }
             let isSelected = (i == index)
             frame.layer.borderColor = isSelected
-                ? UIColor.systemBlue.cgColor
-                : UIColor(white: 0.72, alpha: 1.0).cgColor
-            frame.layer.borderWidth = isSelected ? 2 : 1
+                ? CallStyle.theme.primary.cgColor
+                : Self.unselectedBorder.cgColor
+            frame.layer.borderWidth = isSelected ? 3 : 1
+            if let label = cell.subviews.first(where: { $0 is UILabel }) as? UILabel {
+                label.textColor = isSelected ? .white : CallTheme.whiteAlpha(0.72)
+                label.font = UIFont.systemFont(ofSize: 11, weight: isSelected ? .semibold : .medium)
+            }
         }
         scrollToSelected(animated: true)
     }
@@ -274,16 +294,6 @@ final class DocumentShareThumbnailList: UIView {
         layoutIfNeeded()
         let target = cell.convert(cell.bounds, to: listScrollView)
         listScrollView.scrollRectToVisible(target.insetBy(dx: 0, dy: -20), animated: animated)
-    }
-}
-
-/// Overlay view that only claims touches landing on an actual subview (the
-/// floating PiP tiles). Empty areas pass through to the PDF view below so
-/// the user can swipe/tap the document normally.
-final class DocumentSharePassthroughOverlay: UIView {
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard let hit = super.hitTest(point, with: event) else { return nil }
-        return hit === self ? nil : hit
     }
 }
 
@@ -314,18 +324,19 @@ extension DailyCallViewController {
     /// Plain resource name (no type glyph) — used for the selector button and the
     /// icon-bearing dropdown menu.
     private func resourceName(for index: Int) -> String {
-        guard index >= 0, index < sharableResourceItems.count else { return "Document" }
+        guard index >= 0, index < sharableResourceItems.count else { return L10n("Document") }
         let item = sharableResourceItems[index]
         if let name = item.displayName, !name.isEmpty { return name }
-        if item.isVideo { return "Video \(index + 1)" }
-        if item.isHtml { return "Content \(index + 1)" }
-        return "Document \(index + 1)"
+        let number = ["number": "\(index + 1)"]
+        if item.isVideo { return L10n("Video {{number}}", number) }
+        if item.isHtml { return L10n("Content {{number}}", number) }
+        return L10n("Document {{number}}", number)
     }
 
     /// Name with a leading ▶ (video) / </> (html) glyph — used only by the pre-iOS-14
     /// action-sheet fallback, which can't show per-item icons.
     private func displayTitle(for index: Int) -> String {
-        guard index >= 0, index < sharableResourceItems.count else { return "Document" }
+        guard index >= 0, index < sharableResourceItems.count else { return L10n("Document") }
         let item = sharableResourceItems[index]
         let prefix = item.isVideo ? "▶ " : (item.isHtml ? "</> " : "")
         return prefix + resourceName(for: index)
@@ -348,35 +359,103 @@ extension DailyCallViewController {
         newMainStackView.alpha = 1.0
         newMainStackView.isUserInteractionEnabled = false
 
-        // 2. Build the PDF container.
+        // 1b. Give the document all the room between the call bar and the
+        //     dock: pin the call bar to the top instead of centring it with
+        //     the tiles (that centring only yields at priority 700). The tiles
+        //     still sit right under it, covered by the backdrop below.
+        callBarView.topAnchor.constraint(equalTo: newContentContainerView.topAnchor).isActive = true
+
+        // 2. Build the document container: a light card on the themed stage
+        //    (web `.pdf-pane`). It clips its content, so a sibling plate below
+        //    it carries the soft shadow.
         let pdfContainer = UIView()
         pdfContainer.translatesAutoresizingMaskIntoConstraints = false
-        pdfContainer.backgroundColor = UIColor(white: 0.96, alpha: 1.0)
-        pdfContainer.layer.cornerRadius = 12
+        pdfContainer.backgroundColor = DocumentShareStyle.documentSurface
+        pdfContainer.layer.cornerRadius = DocumentShareStyle.documentCornerRadius
         pdfContainer.clipsToBounds = true
         newContentContainerView.addSubview(pdfContainer)
         self.pdfContainerView = pdfContainer
+
+        let shadowPlate = UIView()
+        shadowPlate.translatesAutoresizingMaskIntoConstraints = false
+        shadowPlate.backgroundColor = DocumentShareStyle.documentSurface
+        shadowPlate.layer.cornerRadius = DocumentShareStyle.documentCornerRadius
+        shadowPlate.layer.shadowColor = UIColor.black.cgColor
+        shadowPlate.layer.shadowOpacity = 0.22
+        shadowPlate.layer.shadowRadius = 16
+        shadowPlate.layer.shadowOffset = CGSize(width: 0, height: 8)
+        shadowPlate.isUserInteractionEnabled = false
+        newContentContainerView.insertSubview(shadowPlate, belowSubview: pdfContainer)
+        NSLayoutConstraint.activate([
+            shadowPlate.topAnchor.constraint(equalTo: pdfContainer.topAnchor),
+            shadowPlate.leadingAnchor.constraint(equalTo: pdfContainer.leadingAnchor),
+            shadowPlate.trailingAnchor.constraint(equalTo: pdfContainer.trailingAnchor),
+            shadowPlate.bottomAnchor.constraint(equalTo: pdfContainer.bottomAnchor),
+        ])
 
         // 2b. Opaque backdrop that covers the entire content area. The
         //     native PiP flow keeps un-hiding `newMainStackView` (it needs
         //     the source view to remain visible for the PiP animation), so
         //     rather than fighting that we just visually cover whatever's
         //     behind the PDF.
+        //
+        //     The cover is a second copy of the themed stage laid out over the
+        //     whole screen and clipped to this strip, plus a copy of the dock
+        //     fade, so it lines up with the real stage and reads as no cover
+        //     at all. It sits just above the tiles (below the dock).
         let docShareBackdrop = UIView()
         docShareBackdrop.translatesAutoresizingMaskIntoConstraints = false
-        docShareBackdrop.backgroundColor = UIColor(white: 0.94, alpha: 1.0)
+        docShareBackdrop.backgroundColor = CallStyle.theme.primaryShade
+        docShareBackdrop.clipsToBounds = true
         docShareBackdrop.isUserInteractionEnabled = false
-        newContentContainerView.insertSubview(docShareBackdrop, belowSubview: pdfContainer)
+        newContentContainerView.insertSubview(docShareBackdrop, aboveSubview: newMainStackView)
         self.docShareBackdropView = docShareBackdrop
+
+        let backdropStage = RoleplayStageView()
+        backdropStage.translatesAutoresizingMaskIntoConstraints = false
+        backdropStage.isUserInteractionEnabled = false
+        docShareBackdrop.addSubview(backdropStage)
+
+        let backdropFade = GradientView()
+        backdropFade.translatesAutoresizingMaskIntoConstraints = false
+        backdropFade.isUserInteractionEnabled = false
+        docShareBackdrop.addSubview(backdropFade)
+
         NSLayoutConstraint.activate([
-            // Cover the whole video-tile zone: from just below the timer to
-            // just above the controls row, full width. Matches exactly the
-            // strip where `newMainStackView` renders its tiles.
-            docShareBackdrop.topAnchor.constraint(equalTo: newTimerLabel.bottomAnchor, constant: 0),
+            // Cover the whole video-tile zone: from just below the call bar to
+            // just above the dock, full width. Matches exactly the strip
+            // where `newMainStackView` renders its tiles.
+            docShareBackdrop.topAnchor.constraint(equalTo: callBarView.bottomAnchor, constant: 0),
             docShareBackdrop.leadingAnchor.constraint(equalTo: newContentContainerView.leadingAnchor),
             docShareBackdrop.trailingAnchor.constraint(equalTo: newContentContainerView.trailingAnchor),
-            docShareBackdrop.bottomAnchor.constraint(equalTo: controlsRow.topAnchor, constant: 0),
+            docShareBackdrop.bottomAnchor.constraint(equalTo: dockView.topAnchor, constant: 0),
+
+            // Same frame as the real stage / dock fade (common ancestor: view).
+            backdropStage.topAnchor.constraint(equalTo: view.topAnchor),
+            backdropStage.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            backdropStage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            backdropStage.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            backdropFade.topAnchor.constraint(equalTo: dockFadeView.topAnchor),
+            backdropFade.leadingAnchor.constraint(equalTo: dockFadeView.leadingAnchor),
+            backdropFade.trailingAnchor.constraint(equalTo: dockFadeView.trailingAnchor),
+            backdropFade.bottomAnchor.constraint(equalTo: dockFadeView.bottomAnchor),
         ])
+
+        // Keep the fade copy in step with the real one, which changes when the
+        // background photo arrives.
+        let syncFade: () -> Void = { [weak self, weak backdropFade] in
+            guard let self = self, let fade = backdropFade else { return }
+            fade.gradientLayer.colors = self.dockFadeView.gradientLayer.colors
+            fade.gradientLayer.locations = self.dockFadeView.gradientLayer.locations
+            fade.alpha = self.dockFadeView.alpha
+        }
+        syncFade()
+        let previousPhotoHandler = stageView.onPhotoStateChanged
+        stageView.onPhotoStateChanged = { hasPhoto in
+            previousPhotoHandler?(hasPhoto)
+            syncFade()
+        }
 
         // 3. The active content view (PDF, video or html) is created in mountContent(),
         //    which the layout calls once the scaffolding below is in place.
@@ -387,12 +466,9 @@ extension DailyCallViewController {
         //    tile wrappers (hidden below the PDF). The only PiP surface is
         //    the native `AVPictureInPictureVideoCallViewController` that
         //    the existing PiP flow manages.
-        self.combinedPipContainerView = nil
-        self.floatingTilesOverlayView = nil
 
         // 5b. Top-left control bar (horizontal): thumbnail toggle + (optional)
-        //     resource selector. Kept on the left so it doesn't collide with
-        //     the top-right floating PiP tiles.
+        //     resource selector, as dark glass pills over the page.
         let topBar = UIStackView()
         topBar.axis = .horizontal
         topBar.spacing = 8
@@ -404,7 +480,7 @@ extension DailyCallViewController {
         // Toggle (sidebar button) sits FIRST/left — same relationship the
         // native Preview app has between its sidebar icon and title.
         let toggle = DocumentShareStyle.pillButton()
-        toggle.setTitle("☰ Pages", for: .normal)
+        toggle.setTitle(thumbnailToggleTitle(open: false), for: .normal)
         toggle.addTarget(self, action: #selector(handleThumbnailToggleTapped), for: .touchUpInside)
         topBar.addArrangedSubview(toggle)
         self.thumbnailToggleButton = toggle
@@ -429,23 +505,22 @@ extension DailyCallViewController {
             topBar.leadingAnchor.constraint(equalTo: pdfContainer.leadingAnchor, constant: 8),
         ])
 
-        // 5c. Thumbnail SIDEBAR (Preview-style) — a vertical sidebar on the
-        //     LEFT with a light background matching the page. When the
-        //     "☰ Pages" toggle is tapped, the sidebar slides in and the PDF
-        //     content shifts right to make room (push-aside, no scrim).
-        //     Taps on a thumbnail jump the PDFView to that page.
+        // 5c. Thumbnail SIDEBAR (Preview-style) — a vertical dark glass sidebar
+        //     on the LEFT. When the Pages toggle is tapped, the sidebar slides
+        //     in and the PDF content shifts right to make room (push-aside, no
+        //     scrim). Taps on a thumbnail jump the PDFView to that page.
         let drawer = UIView()
         drawer.translatesAutoresizingMaskIntoConstraints = false
-        drawer.backgroundColor = UIColor(white: 0.95, alpha: 1.0)
+        drawer.backgroundColor = CallTheme.glass(0.62)
         drawer.clipsToBounds = true
         pdfContainer.addSubview(drawer)
         self.thumbnailStripView = drawer
 
         // A hairline on the inside (right) edge separates the sidebar from
-        // the page area, matching Preview's look.
+        // the page area.
         let separator = UIView()
         separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.backgroundColor = UIColor(white: 0.82, alpha: 1.0)
+        separator.backgroundColor = DocumentShareStyle.hudBorder
         drawer.addSubview(separator)
 
         let thumbView = DocumentShareThumbnailList()
@@ -487,22 +562,24 @@ extension DailyCallViewController {
         // 6. Activate the container constraints. The content view (PDF, video or html)
         //    is pinned inside the container by mountContent().
         NSLayoutConstraint.activate([
-            pdfContainer.topAnchor.constraint(equalTo: newTimerLabel.bottomAnchor, constant: 10),
+            pdfContainer.topAnchor.constraint(equalTo: callBarView.bottomAnchor, constant: 10),
             pdfContainer.leadingAnchor.constraint(equalTo: newContentContainerView.leadingAnchor, constant: 12),
             pdfContainer.trailingAnchor.constraint(equalTo: newContentContainerView.trailingAnchor, constant: -12),
-            pdfContainer.bottomAnchor.constraint(equalTo: controlsRow.topAnchor, constant: -10),
+            pdfContainer.bottomAnchor.constraint(equalTo: dockView.topAnchor, constant: -10),
         ])
 
         // 5d. Floating page-number pill (like Books / Preview) — fades in on
         //     page change and auto-hides after a moment.
         let indicator = UILabel()
         indicator.translatesAutoresizingMaskIntoConstraints = false
-        indicator.backgroundColor = UIColor(white: 0, alpha: 0.72)
-        indicator.textColor = .white
+        indicator.backgroundColor = DocumentShareStyle.hudFill
+        indicator.textColor = DocumentShareStyle.hudText
         indicator.font = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         indicator.textAlignment = .center
         indicator.clipsToBounds = true
-        indicator.layer.cornerRadius = 11
+        indicator.layer.cornerRadius = 12
+        indicator.layer.borderWidth = 1
+        indicator.layer.borderColor = DocumentShareStyle.hudBorder.cgColor
         indicator.alpha = 0
         indicator.isUserInteractionEnabled = false
         pdfContainer.addSubview(indicator)
@@ -511,15 +588,17 @@ extension DailyCallViewController {
         NSLayoutConstraint.activate([
             indicator.centerXAnchor.constraint(equalTo: pdfContainer.centerXAnchor),
             indicator.bottomAnchor.constraint(equalTo: pdfContainer.bottomAnchor, constant: -14),
-            indicator.heightAnchor.constraint(equalToConstant: 22),
+            indicator.heightAnchor.constraint(equalToConstant: 24),
             indicator.widthAnchor.constraint(greaterThanOrEqualToConstant: 80),
         ])
 
         // 7. Mount the active resource's content (PDF, video or html) and fade in.
         pdfContainer.alpha = 0
+        shadowPlate.alpha = 0
         mountContent(at: currentResourceIndex)
         UIView.animate(withDuration: 0.35) {
             pdfContainer.alpha = 1
+            shadowPlate.alpha = 1
         }
     }
 
@@ -573,7 +652,6 @@ extension DailyCallViewController {
         if let strip = thumbnailStripView { container.bringSubviewToFront(strip) }
         if let topBar = documentTopBarView { container.bringSubviewToFront(topBar) }
         if let indicator = pageIndicatorLabel { container.bringSubviewToFront(indicator) }
-        if let pip = combinedPipContainerView { pip.superview?.bringSubviewToFront(pip) }
     }
 
     private func mountPdfContent(item: SharableResourceItem, container: UIView) {
@@ -680,175 +758,27 @@ extension DailyCallViewController {
             isThumbnailStripVisible = false
             thumbnailDrawerLeadingConstraint?.constant = -thumbnailDrawerWidth
             pdfContentLeadingConstraint?.constant = 0
-            thumbnailToggleButton?.setTitle("☰ Pages", for: .normal)
+            if let toggle = thumbnailToggleButton {
+                toggle.setTitle(thumbnailToggleTitle(open: false), for: .normal)
+                DocumentShareStyle.setPillActive(toggle, active: false)
+            }
         }
     }
 
-    private func relocateTileIntoCombinedContainer(_ tile: UIView, container: UIView) {
-        tile.translatesAutoresizingMaskIntoConstraints = false
-        // Detach from any stack view that was managing it.
-        if let stack = tile.superview as? UIStackView {
-            stack.removeArrangedSubview(tile)
-        }
-        tile.removeFromSuperview()
-        // Strip any stale width/height constraints set by earlier call layouts.
-        for c in tile.constraints where c.firstItem === tile &&
-            (c.firstAttribute == .width || c.firstAttribute == .height) {
-            tile.removeConstraint(c)
-        }
-        container.addSubview(tile)
-    }
-
-    // MARK: - PiP container sizing / positioning
-
-    /// A single combined PiP tile (AI large + user small inset) anchored to
-    /// the top-right of the PDF area. The user tile is positioned in the
-    /// bottom-right inside the container — like an OS-level video-call PiP.
-    /// The container moves as one draggable unit.
-    private func applyPipTileConstraints() {
-        NSLayoutConstraint.deactivate(documentShareTileConstraints)
-        documentShareTileConstraints.removeAll()
-
-        guard let pip = combinedPipContainerView else { return }
-
-        let isLandscape = view.bounds.width > view.bounds.height
-        let pipSize: CGSize = isLandscape
-            ? CGSize(width: 200, height: 140)
-            : CGSize(width: 150, height: 200)
-        let insetSize: CGSize = isLandscape
-            ? CGSize(width: 72, height: 54)
-            : CGSize(width: 60, height: 80)
-        let padding: CGFloat = 14
-        let insetPad: CGFloat = 8
-
-        // Anchored to the root view (self.view) with safe-area insets so the
-        // PiP floats above the whole screen, like a native PiP window.
-        let safe = view.safeAreaLayoutGuide
-        let pipTop = pip.topAnchor.constraint(equalTo: safe.topAnchor, constant: padding)
-        let pipTrailing = pip.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -padding)
-        let pipW = pip.widthAnchor.constraint(equalToConstant: pipSize.width)
-        let pipH = pip.heightAnchor.constraint(equalToConstant: pipSize.height)
-
-        // Remote fills the container.
-        let remoteTop = remoteTileWrapper.topAnchor.constraint(equalTo: pip.topAnchor)
-        let remoteLeading = remoteTileWrapper.leadingAnchor.constraint(equalTo: pip.leadingAnchor)
-        let remoteTrailing = remoteTileWrapper.trailingAnchor.constraint(equalTo: pip.trailingAnchor)
-        let remoteBottom = remoteTileWrapper.bottomAnchor.constraint(equalTo: pip.bottomAnchor)
-
-        // Local sits inset in the bottom-right corner above the remote.
-        let localTrailing = localTileWrapper.trailingAnchor.constraint(equalTo: pip.trailingAnchor, constant: -insetPad)
-        let localBottom = localTileWrapper.bottomAnchor.constraint(equalTo: pip.bottomAnchor, constant: -insetPad)
-        let localW = localTileWrapper.widthAnchor.constraint(equalToConstant: insetSize.width)
-        let localH = localTileWrapper.heightAnchor.constraint(equalToConstant: insetSize.height)
-
-        // Container position is soft so pan gestures can override.
-        [pipTop, pipTrailing].forEach { $0.priority = UILayoutPriority(750) }
-
-        documentShareTileConstraints = [
-            pipTop, pipTrailing, pipW, pipH,
-            remoteTop, remoteLeading, remoteTrailing, remoteBottom,
-            localTrailing, localBottom, localW, localH
-        ]
-        NSLayoutConstraint.activate(documentShareTileConstraints)
-
-        // Ensure the user-inset tile renders above the full-bleed remote.
-        pip.bringSubviewToFront(localTileWrapper)
-    }
-
-    // MARK: - Pan gesture (draggable tiles)
-
-    private func installPanGesture(on tile: UIView) {
-        // Remove any existing pan gestures we previously installed.
-        tile.gestureRecognizers?.forEach { gr in
-            if gr is UIPanGestureRecognizer { tile.removeGestureRecognizer(gr) }
-        }
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleTilePan(_:)))
-        tile.isUserInteractionEnabled = true
-        tile.addGestureRecognizer(pan)
-    }
-
-    @objc func handleTilePan(_ gesture: UIPanGestureRecognizer) {
-        guard let tile = gesture.view else { return }
-        // PiP is parented to the root view; drag/clamp happens relative to
-        // the full screen bounds.
-        let host = view!
-
-        switch gesture.state {
-        case .began:
-            host.bringSubviewToFront(tile)
-            tile.translatesAutoresizingMaskIntoConstraints = true
-            deactivatePositionConstraintsForTile(tile)
-
-        case .changed:
-            let translation = gesture.translation(in: host)
-            var newCenter = CGPoint(
-                x: tile.center.x + translation.x,
-                y: tile.center.y + translation.y
-            )
-            let halfW = tile.bounds.width / 2
-            let halfH = tile.bounds.height / 2
-            newCenter.x = max(halfW, min(host.bounds.width - halfW, newCenter.x))
-            newCenter.y = max(halfH, min(host.bounds.height - halfH, newCenter.y))
-            tile.center = newCenter
-            gesture.setTranslation(.zero, in: host)
-
-        case .ended, .cancelled:
-            snapTileToNearestCorner(tile, in: host)
-
-        default:
-            break
-        }
-    }
-
-    private func deactivatePositionConstraintsForTile(_ tile: UIView) {
-        let toDrop = documentShareTileConstraints.filter { c in
-            guard c.firstItem === tile || c.secondItem === tile else { return false }
-            return c.firstAttribute == .top
-                || c.firstAttribute == .leading
-                || c.firstAttribute == .trailing
-                || c.firstAttribute == .bottom
-        }
-        NSLayoutConstraint.deactivate(toDrop)
-        documentShareTileConstraints.removeAll { toDrop.contains($0) }
-    }
-
-    private func snapTileToNearestCorner(_ tile: UIView, in host: UIView) {
-        let padding: CGFloat = 14
-        let w = tile.bounds.width
-        let h = tile.bounds.height
-        // Respect safe-area insets when the host is the root view (so the
-        // PiP doesn't snap under the status bar or home indicator).
-        let safe = (host === view) ? view.safeAreaInsets : .zero
-        let minX = safe.left + padding + w / 2
-        let maxX = host.bounds.width - safe.right - padding - w / 2
-        let minY = safe.top + padding + h / 2
-        let maxY = host.bounds.height - safe.bottom - padding - h / 2
-        let corners: [CGPoint] = [
-            CGPoint(x: minX, y: minY),
-            CGPoint(x: maxX, y: minY),
-            CGPoint(x: minX, y: maxY),
-            CGPoint(x: maxX, y: maxY),
-        ]
-        let center = tile.center
-        let nearest = corners.min { a, b in
-            hypot(a.x - center.x, a.y - center.y) < hypot(b.x - center.x, b.y - center.y)
-        } ?? center
-
-        UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.4, animations: {
-            tile.center = nearest
-        })
+    /// Sidebar toggle label: ☰ when closed, ✕ when open.
+    private func thumbnailToggleTitle(open: Bool) -> String {
+        return (open ? "✕ " : "☰ ") + L10n("Pages")
     }
 
     // MARK: - Orientation
 
+    /// Called from `viewWillTransition`. Nothing to do now: the document area
+    /// is pinned with Auto Layout between the call bar and the dock, so it
+    /// follows rotation on its own, and the tiles behind it never leave their
+    /// stack view (the old draggable floating tile that needed re-pinning here
+    /// was removed). Kept as the hook for any future doc-share rotation work.
     func handleDocumentShareOrientationChange() {
         guard documentShareActivated else { return }
-        // Restore Auto Layout for the combined PiP container (it switches to
-        // frame-based layout while being dragged).
-        combinedPipContainerView?.translatesAutoresizingMaskIntoConstraints = false
-        localTileWrapper.translatesAutoresizingMaskIntoConstraints = false
-        remoteTileWrapper.translatesAutoresizingMaskIntoConstraints = false
-        applyPipTileConstraints()
     }
 
     // MARK: - Device screen recording (ReplayKit)
@@ -920,13 +850,13 @@ extension DailyCallViewController {
                 self?.switchToResource(at: idx)
             }
         }
-        return UIMenu(title: "Select resource", children: actions)
+        return UIMenu(title: L10n("Select resource"), children: actions)
     }
 
     @objc func handleResourceSelectorTapped() {
         guard sharableResourceItems.count > 1 else { return }
 
-        let sheet = UIAlertController(title: "Select resource", message: nil, preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: L10n("Select resource"), message: nil, preferredStyle: .actionSheet)
         for (idx, _) in sharableResourceItems.enumerated() {
             let title = displayTitle(for: idx)
             let marker = (idx == currentResourceIndex) ? "✓ " : "   "
@@ -935,7 +865,7 @@ extension DailyCallViewController {
             }
             sheet.addAction(action)
         }
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        sheet.addAction(UIAlertAction(title: L10n("Cancel"), style: .cancel))
 
         // iPad needs a popover anchor.
         if let pop = sheet.popoverPresentationController, let anchor = resourceSelectorButton {
@@ -972,7 +902,7 @@ extension DailyCallViewController {
 
     func showPageIndicator(current: Int, total: Int) {
         guard let label = pageIndicatorLabel else { return }
-        label.text = "  Page \(current) of \(total)  "
+        label.text = "  " + L10n("Page {{current}} of {{total}}", ["current": "\(current)", "total": "\(total)"]) + "  "
         pageIndicatorHideTimer?.invalidate()
         UIView.animate(withDuration: 0.2) { label.alpha = 1.0 }
         pageIndicatorHideTimer = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
@@ -992,7 +922,10 @@ extension DailyCallViewController {
         leadingC.constant = isThumbnailStripVisible ? 0 : -thumbnailDrawerWidth
         // Push the PDF content to the right so the sidebar doesn't cover it.
         pdfContentLeadingConstraint?.constant = isThumbnailStripVisible ? thumbnailDrawerWidth : 0
-        thumbnailToggleButton?.setTitle(isThumbnailStripVisible ? "✕ Pages" : "☰ Pages", for: .normal)
+        if let toggle = thumbnailToggleButton {
+            toggle.setTitle(thumbnailToggleTitle(open: isThumbnailStripVisible), for: .normal)
+            DocumentShareStyle.setPillActive(toggle, active: isThumbnailStripVisible)
+        }
         UIView.animate(
             withDuration: 0.28,
             delay: 0,

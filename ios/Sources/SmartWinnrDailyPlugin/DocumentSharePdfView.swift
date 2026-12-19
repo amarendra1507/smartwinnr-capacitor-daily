@@ -34,7 +34,7 @@ final class DocumentSharePdfView: UIView {
         let l = UILabel()
         l.textAlignment = .center
         l.numberOfLines = 0
-        l.textColor = UIColor.systemRed
+        l.textColor = CallTheme.textDark
         l.font = UIFont.systemFont(ofSize: 14, weight: .medium)
         l.isHidden = true
         l.translatesAutoresizingMaskIntoConstraints = false
@@ -97,11 +97,11 @@ final class DocumentSharePdfView: UIView {
     // MARK: - Setup
 
     private func setupViews() {
-        // Neutral gray backdrop (like Preview / Books) so the white page
-        // stands out with its own drop-shadow.
-        let bg = UIColor(white: 0.86, alpha: 1.0)
+        // The light document surface (web #f5f5f5) so the white page stands
+        // out with its own drop-shadow, matching the container's card.
+        let bg = DocumentShareStyle.documentSurface
         backgroundColor = bg
-        layer.cornerRadius = 12
+        layer.cornerRadius = DocumentShareStyle.documentCornerRadius
         clipsToBounds = true
 
         pdfView.translatesAutoresizingMaskIntoConstraints = false
@@ -126,6 +126,7 @@ final class DocumentSharePdfView: UIView {
         pdfView.addGestureRecognizer(doubleTap)
 
         spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.color = CallStyle.theme.primary
         spinner.hidesWhenStopped = true
         spinner.startAnimating()
         addSubview(spinner)
@@ -241,7 +242,14 @@ final class DocumentSharePdfView: UIView {
 
     private func showError(_ message: String) {
         spinner.stopAnimating()
-        errorLabel.text = message
+        // A friendly translated headline over the raw detail; the raw message
+        // is still what goes to `onLoadError`.
+        errorLabel.attributedText = DocumentShareErrorText.make(
+            title: L10n("We couldn\u{2019}t load this document"),
+            detail: message,
+            titleColor: CallTheme.textDark,
+            detailColor: CallTheme.textMuted
+        )
         errorLabel.isHidden = false
         onLoadError?(message)
     }
@@ -350,5 +358,29 @@ final class DocumentSharePdfView: UIView {
         }
         emitTimer = nil
         onTrackingUpdate?(snapshot(isFinal: true))
+    }
+}
+
+/// Two-line error state shared by the document-share content views: a
+/// translated headline, then the technical detail in a smaller muted line.
+enum DocumentShareErrorText {
+    static func make(title: String, detail: String, titleColor: UIColor, detailColor: UIColor) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineSpacing = 2
+        let text = NSMutableAttributedString(string: title, attributes: [
+            .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
+            .foregroundColor: titleColor,
+            .paragraphStyle: paragraph,
+        ])
+        let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            text.append(NSAttributedString(string: "\n" + trimmed, attributes: [
+                .font: UIFont.systemFont(ofSize: 13, weight: .regular),
+                .foregroundColor: detailColor,
+                .paragraphStyle: paragraph,
+            ]))
+        }
+        return text
     }
 }

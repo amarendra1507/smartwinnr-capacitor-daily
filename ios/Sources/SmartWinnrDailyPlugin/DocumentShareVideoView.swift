@@ -97,10 +97,19 @@ final class DocumentShareVideoView: UIView {
         startOverlay.addGestureRecognizer(tap)
         addSubview(startOverlay)
 
+        // Primary disc with a white play glyph, like the app's primary buttons.
+        let theme = CallStyle.theme
         bigPlayButton.translatesAutoresizingMaskIntoConstraints = false
-        bigPlayButton.tintColor = .white
-        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 76, weight: .semibold)
-        bigPlayButton.setImage(UIImage(systemName: "play.circle.fill", withConfiguration: symbolConfig), for: .normal)
+        bigPlayButton.backgroundColor = theme.primary
+        bigPlayButton.tintColor = theme.primaryContrast
+        bigPlayButton.layer.cornerRadius = 38
+        bigPlayButton.layer.borderWidth = 2
+        bigPlayButton.layer.borderColor = CallTheme.whiteAlpha(0.85).cgColor
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 28, weight: .bold)
+        bigPlayButton.setImage(UIImage(systemName: "play.fill", withConfiguration: symbolConfig), for: .normal)
+        // Nudge the triangle right so it looks optically centred in the disc.
+        bigPlayButton.imageEdgeInsets = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
+        bigPlayButton.accessibilityLabel = L10n("Play video")
         bigPlayButton.addTarget(self, action: #selector(handleStartTapped), for: .touchUpInside)
         bigPlayButton.layer.shadowColor = UIColor.black.cgColor
         bigPlayButton.layer.shadowOpacity = 0.4
@@ -125,6 +134,8 @@ final class DocumentShareVideoView: UIView {
 
             bigPlayButton.centerXAnchor.constraint(equalTo: startOverlay.centerXAnchor),
             bigPlayButton.centerYAnchor.constraint(equalTo: startOverlay.centerYAnchor),
+            bigPlayButton.widthAnchor.constraint(equalToConstant: 76),
+            bigPlayButton.heightAnchor.constraint(equalToConstant: 76),
 
             errorLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             errorLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -364,7 +375,14 @@ final class DocumentShareVideoView: UIView {
 
     private func showError(_ message: String) {
         hideStartOverlay()
-        errorLabel.text = message
+        // Translated headline over the raw detail (on the black player
+        // surface); the raw message is still what goes to `onLoadError`.
+        errorLabel.attributedText = DocumentShareErrorText.make(
+            title: L10n("We couldn\u{2019}t play this video"),
+            detail: message,
+            titleColor: .white,
+            detailColor: CallTheme.whiteAlpha(0.7)
+        )
         errorLabel.isHidden = false
         onLoadError?(message)
     }

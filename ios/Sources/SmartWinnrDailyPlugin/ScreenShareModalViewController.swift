@@ -3,13 +3,12 @@
 //  SmartwinnrCapacitorDaily
 //
 //  Manual "Screen Share" confirmation shown when the user taps the in-call
-//  screen-share control. Redesigned to match `DocumentSharePromptViewController`
-//  — a centered LIGHT popup over a dimmed backdrop (not the old page sheet),
-//  with the brand-blue gradient, a pulsing single CTA, and the same numbered
-//  step-by-step preview of Apple's next screen so there's zero ambiguity.
-//
-//  Reuses `GradientBackedView` / `GradientButton` from
-//  DocumentSharePromptViewController.swift (same module/target).
+//  screen-share control. A centered light popup over a dimmed backdrop styled
+//  like the web call's alerts (`.twc-alert`): white rounded card, 18pt title,
+//  muted 14pt body, a primary pill CTA and a muted Cancel. The numbered
+//  step-by-step preview of Apple's next screen stays, so there's zero ambiguity.
+//  Colours come from the org theme (`CallStyle.theme`) and text goes through
+//  `L10n`.
 //
 
 import UIKit
@@ -26,22 +25,10 @@ protocol ScreenShareModalDelegate: AnyObject {
 class ScreenShareModalViewController: UIViewController {
     weak var delegate: ScreenShareModalDelegate?
 
-    private weak var ctaButton: GradientButton?
+    private weak var ctaButton: UIButton?
 
-    // Light palette + brand-blue (#0000C9) gradient, matching the doc-share popup.
-    private enum Palette {
-        static let backdrop = UIColor.black.withAlphaComponent(0.45)
-        static let accent = UIColor(red: 0.0, green: 0.0, blue: 0.788, alpha: 1.0) // #0000C9
-        static let gradientStart = UIColor(red: 0.0, green: 0.0, blue: 0.788, alpha: 1.0) // #0000C9
-        static let gradientEnd = UIColor(red: 0.20, green: 0.20, blue: 0.90, alpha: 1.0)
-        static let card = UIColor.white
-        static let stepTint = UIColor(red: 0.95, green: 0.95, blue: 1.0, alpha: 1.0)
-        static let textPrimary = UIColor(red: 0.12, green: 0.14, blue: 0.22, alpha: 1.0)
-        static let textSecondary = UIColor(red: 0.36, green: 0.40, blue: 0.48, alpha: 1.0)
-        static let textTertiary = UIColor(red: 0.55, green: 0.58, blue: 0.65, alpha: 1.0)
-        static let hairline = UIColor(red: 0.85, green: 0.86, blue: 0.90, alpha: 1.0)
-    }
-
+    /// The English source strings; each is shown through `L10n`, so these are
+    /// also the translation keys.
     private enum Copy {
         static let title = "Share Your Screen"
         static let intro = "Show what's on your screen to everyone in the call. On the next screen, iOS just asks you to confirm."
@@ -49,7 +36,7 @@ class ScreenShareModalViewController: UIViewController {
         static let step1 = "Make sure \u{201C}ScreenBroadcast\u{201D} is ticked"
         static let step2 = "Tap \u{201C}Start Sharing\u{201D}"
         static let guidance = "Your whole screen is shared, so turn on Do Not Disturb to avoid interruptions."
-        static let privacy = "Sharing stops the moment you tap Stop Screen Share."
+        static let privacy = "Sharing stops the moment you tap Stop Share."
         static let cta = "Share Screen"
         static let cancel = "Cancel"
         static let mockStartButton = "Start Sharing"
@@ -58,7 +45,7 @@ class ScreenShareModalViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         isModalInPresentation = true
-        view.backgroundColor = Palette.backdrop
+        view.backgroundColor = UIColor.black.withAlphaComponent(0.5)
         setupUI()
     }
 
@@ -80,18 +67,21 @@ class ScreenShareModalViewController: UIViewController {
     }
 
     private func setupUI() {
+        let theme = CallStyle.theme
+
+        // Alert card shadow: 0 12px 36px rgba(0,0,0,0.18).
         let shadowView = UIView()
         shadowView.backgroundColor = .clear
         shadowView.layer.shadowColor = UIColor.black.cgColor
-        shadowView.layer.shadowOpacity = 0.25
-        shadowView.layer.shadowRadius = 24
-        shadowView.layer.shadowOffset = CGSize(width: 0, height: 8)
+        shadowView.layer.shadowOpacity = 0.18
+        shadowView.layer.shadowRadius = 18
+        shadowView.layer.shadowOffset = CGSize(width: 0, height: 12)
         shadowView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(shadowView)
 
         let card = UIView()
-        card.backgroundColor = Palette.card
-        card.layer.cornerRadius = 24
+        card.backgroundColor = .white
+        card.layer.cornerRadius = 18
         card.layer.masksToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
         shadowView.addSubview(card)
@@ -104,63 +94,64 @@ class ScreenShareModalViewController: UIViewController {
         let badge = makeIconBadge()
 
         let titleLabel = UILabel()
-        titleLabel.text = Copy.title
-        titleLabel.font = .systemFont(ofSize: 21, weight: .bold)
-        titleLabel.textColor = Palette.textPrimary
+        titleLabel.text = L10n(Copy.title)
+        titleLabel.font = .systemFont(ofSize: 18, weight: .semibold)
+        titleLabel.textColor = CallTheme.textDark
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
 
         let introLabel = UILabel()
-        introLabel.text = Copy.intro
-        introLabel.font = .systemFont(ofSize: 15, weight: .regular)
-        introLabel.textColor = Palette.textSecondary
+        introLabel.text = L10n(Copy.intro)
+        introLabel.font = .systemFont(ofSize: 14, weight: .regular)
+        introLabel.textColor = CallTheme.textMuted
         introLabel.textAlignment = .center
         introLabel.numberOfLines = 0
 
         let stepsGuide = makeStepsGuide()
 
         let guidanceLabel = UILabel()
-        guidanceLabel.text = Copy.guidance
+        guidanceLabel.text = L10n(Copy.guidance)
         guidanceLabel.font = .systemFont(ofSize: 12, weight: .regular)
-        guidanceLabel.textColor = Palette.textTertiary
+        guidanceLabel.textColor = CallTheme.textMuted
         guidanceLabel.textAlignment = .center
         guidanceLabel.numberOfLines = 0
 
         let privacyRow = makePrivacyRow()
 
-        let cta = GradientButton(type: .system)
-        cta.gradientColors = [Palette.gradientStart.cgColor, Palette.gradientEnd.cgColor]
-        cta.setTitle(Copy.cta, for: .normal)
-        cta.setTitleColor(.white, for: .normal)
-        cta.titleLabel?.font = .systemFont(ofSize: 17, weight: .bold)
-        cta.layer.cornerRadius = 15
-        cta.layer.shadowColor = Palette.accent.cgColor
-        cta.layer.shadowOpacity = 0.45
-        cta.layer.shadowRadius = 14
-        cta.layer.shadowOffset = CGSize(width: 0, height: 6)
+        // Primary pill, like the web alert's `.twc-alert-primary-btn`.
+        let cta = UIButton(type: .system)
+        cta.backgroundColor = theme.primary
+        cta.setTitle(L10n(Copy.cta), for: .normal)
+        cta.setTitleColor(theme.primaryContrast, for: .normal)
+        cta.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        cta.layer.cornerRadius = 25
+        cta.layer.shadowColor = theme.primary.cgColor
+        cta.layer.shadowOpacity = 0.25
+        cta.layer.shadowRadius = 6
+        cta.layer.shadowOffset = CGSize(width: 0, height: 4)
         cta.addTarget(self, action: #selector(startButtonTapped), for: .touchUpInside)
         cta.translatesAutoresizingMaskIntoConstraints = false
-        cta.heightAnchor.constraint(equalToConstant: 54).isActive = true
+        cta.heightAnchor.constraint(equalToConstant: 50).isActive = true
         self.ctaButton = cta
 
         let cancelButton = UIButton(type: .system)
-        cancelButton.setTitle(Copy.cancel, for: .normal)
-        cancelButton.setTitleColor(Palette.textTertiary, for: .normal)
+        cancelButton.setTitle(L10n(Copy.cancel), for: .normal)
+        cancelButton.setTitleColor(CallTheme.textMuted, for: .normal)
         cancelButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
         cancelButton.addTarget(self, action: #selector(cancelButtonTapped), for: .touchUpInside)
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
-        cancelButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        cancelButton.heightAnchor.constraint(equalToConstant: 40).isActive = true
 
         let stack = UIStackView(arrangedSubviews: [badge, titleLabel, introLabel, stepsGuide, guidanceLabel, privacyRow, cta, cancelButton])
         stack.axis = .vertical
         stack.alignment = .fill
         stack.spacing = 16
-        stack.setCustomSpacing(16, after: badge)
-        stack.setCustomSpacing(10, after: titleLabel)
-        stack.setCustomSpacing(20, after: introLabel)
+        stack.setCustomSpacing(14, after: badge)
+        stack.setCustomSpacing(8, after: titleLabel)
+        stack.setCustomSpacing(18, after: introLabel)
         stack.setCustomSpacing(12, after: stepsGuide)
-        stack.setCustomSpacing(16, after: guidanceLabel)
-        stack.setCustomSpacing(22, after: privacyRow)
+        stack.setCustomSpacing(14, after: guidanceLabel)
+        stack.setCustomSpacing(20, after: privacyRow)
         stack.setCustomSpacing(6, after: cta)
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
@@ -189,8 +180,8 @@ class ScreenShareModalViewController: UIViewController {
             scroll.trailingAnchor.constraint(equalTo: card.trailingAnchor),
             hugHeight,
 
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 28),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
             stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -24)
         ])
@@ -198,26 +189,25 @@ class ScreenShareModalViewController: UIViewController {
 
     // MARK: - Building blocks
 
+    /// Round primary-tinted badge with the screen-share icon.
     private func makeIconBadge() -> UIView {
+        let primary = CallStyle.theme.primary
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
-        let badge = GradientBackedView()
+        let badge = UIView()
         badge.translatesAutoresizingMaskIntoConstraints = false
-        badge.gradientLayer.colors = [Palette.gradientStart.cgColor, Palette.gradientEnd.cgColor]
-        badge.gradientLayer.startPoint = CGPoint(x: 0, y: 0)
-        badge.gradientLayer.endPoint = CGPoint(x: 1, y: 1)
-        badge.layer.cornerRadius = 18
-        badge.layer.masksToBounds = true
-        badge.widthAnchor.constraint(equalToConstant: 60).isActive = true
-        badge.heightAnchor.constraint(equalToConstant: 60).isActive = true
+        badge.backgroundColor = primary.withAlphaComponent(0.1)
+        badge.layer.cornerRadius = 28
+        badge.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        badge.heightAnchor.constraint(equalToConstant: 56).isActive = true
 
         let icon = UIImageView(image: UIImage(systemName: "airplayvideo"))
-        icon.tintColor = .white
+        icon.tintColor = primary
         icon.contentMode = .scaleAspectFit
         icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        icon.widthAnchor.constraint(equalToConstant: 26).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 26).isActive = true
         badge.addSubview(icon)
         NSLayoutConstraint.activate([
             icon.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
@@ -235,7 +225,7 @@ class ScreenShareModalViewController: UIViewController {
 
     private func makePrivacyRow() -> UIView {
         let lock = UIImageView(image: UIImage(systemName: "lock.fill"))
-        lock.tintColor = Palette.textTertiary
+        lock.tintColor = CallTheme.textMuted
         lock.contentMode = .scaleAspectFit
         lock.translatesAutoresizingMaskIntoConstraints = false
         lock.widthAnchor.constraint(equalToConstant: 14).isActive = true
@@ -243,9 +233,9 @@ class ScreenShareModalViewController: UIViewController {
         lock.setContentHuggingPriority(.required, for: .horizontal)
 
         let label = UILabel()
-        label.text = Copy.privacy
+        label.text = L10n(Copy.privacy)
         label.font = .systemFont(ofSize: 12, weight: .regular)
-        label.textColor = Palette.textTertiary
+        label.textColor = CallTheme.textMuted
         label.numberOfLines = 0
 
         let row = UIStackView(arrangedSubviews: [lock, label])
@@ -256,27 +246,27 @@ class ScreenShareModalViewController: UIViewController {
         return row
     }
 
+    /// Light panel previewing Apple's broadcast picker, one numbered row per step.
     private func makeStepsGuide() -> UIView {
-        let card = GradientBackedView()
-        card.gradientLayer.colors = [UIColor.white.cgColor, Palette.stepTint.cgColor]
-        card.gradientLayer.startPoint = CGPoint(x: 0, y: 0)
-        card.gradientLayer.endPoint = CGPoint(x: 1, y: 1)
-        card.layer.cornerRadius = 16
+        let primary = CallStyle.theme.primary
+        let card = UIView()
+        card.backgroundColor = primary.withAlphaComponent(0.05)
+        card.layer.cornerRadius = 12
         card.layer.borderWidth = 1
-        card.layer.borderColor = Palette.hairline.cgColor
-        card.layer.masksToBounds = true
+        card.layer.borderColor = primary.withAlphaComponent(0.12).cgColor
         card.translatesAutoresizingMaskIntoConstraints = false
 
         let caption = UILabel()
         caption.attributedText = NSAttributedString(
-            string: Copy.stepsCaption,
+            string: L10n(Copy.stepsCaption),
             attributes: [.kern: 0.8]
         )
         caption.font = .systemFont(ofSize: 11, weight: .bold)
-        caption.textColor = Palette.textTertiary
+        caption.textColor = CallTheme.textMuted
+        caption.numberOfLines = 0
 
-        let step1 = makeStepRow(number: 1, text: Copy.step1, accessory: makeExtensionChip())
-        let step2 = makeStepRow(number: 2, text: Copy.step2, accessory: makeStartPill())
+        let step1 = makeStepRow(number: 1, text: L10n(Copy.step1), accessory: makeExtensionChip())
+        let step2 = makeStepRow(number: 2, text: L10n(Copy.step2), accessory: makeStartPill())
 
         let content = UIStackView(arrangedSubviews: [caption, step1, step2])
         content.axis = .vertical
@@ -301,7 +291,7 @@ class ScreenShareModalViewController: UIViewController {
         let label = UILabel()
         label.text = text
         label.font = .systemFont(ofSize: 14, weight: .medium)
-        label.textColor = Palette.textPrimary
+        label.textColor = CallTheme.textDark
         label.numberOfLines = 0
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -317,14 +307,13 @@ class ScreenShareModalViewController: UIViewController {
         return row
     }
 
+    /// Primary-tinted circle with the step number in the primary colour.
     private func makeStepNumber(_ number: Int) -> UIView {
-        let badge = GradientBackedView()
+        let primary = CallStyle.theme.primary
+        let badge = UIView()
         badge.translatesAutoresizingMaskIntoConstraints = false
-        badge.gradientLayer.colors = [Palette.gradientStart.cgColor, Palette.gradientEnd.cgColor]
-        badge.gradientLayer.startPoint = CGPoint(x: 0, y: 0)
-        badge.gradientLayer.endPoint = CGPoint(x: 1, y: 1)
+        badge.backgroundColor = primary.withAlphaComponent(0.12)
         badge.layer.cornerRadius = 12
-        badge.layer.masksToBounds = true
         badge.widthAnchor.constraint(equalToConstant: 24).isActive = true
         badge.heightAnchor.constraint(equalToConstant: 24).isActive = true
         badge.setContentHuggingPriority(.required, for: .horizontal)
@@ -332,7 +321,7 @@ class ScreenShareModalViewController: UIViewController {
         let label = UILabel()
         label.text = "\(number)"
         label.font = .systemFont(ofSize: 13, weight: .bold)
-        label.textColor = .white
+        label.textColor = primary
         label.textAlignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
         badge.addSubview(label)
@@ -361,18 +350,16 @@ class ScreenShareModalViewController: UIViewController {
             iv.layer.masksToBounds = true
             appIcon = iv
         } else {
-            let tile = GradientBackedView()
+            let tile = UIView()
             tile.translatesAutoresizingMaskIntoConstraints = false
-            tile.gradientLayer.colors = [Palette.gradientStart.cgColor, Palette.gradientEnd.cgColor]
-            tile.gradientLayer.startPoint = CGPoint(x: 0, y: 0)
-            tile.gradientLayer.endPoint = CGPoint(x: 1, y: 1)
+            tile.backgroundColor = CallStyle.theme.primary
             tile.layer.cornerRadius = 5
             tile.layer.masksToBounds = true
 
             let letter = UILabel()
             letter.text = "S"
             letter.font = .boldSystemFont(ofSize: 13)
-            letter.textColor = .white
+            letter.textColor = CallStyle.theme.primaryContrast
             letter.textAlignment = .center
             letter.translatesAutoresizingMaskIntoConstraints = false
             tile.addSubview(letter)
@@ -386,7 +373,7 @@ class ScreenShareModalViewController: UIViewController {
         appIcon.heightAnchor.constraint(equalToConstant: 22).isActive = true
 
         let check = UIImageView(image: UIImage(systemName: "checkmark"))
-        check.tintColor = Palette.accent
+        check.tintColor = CallStyle.theme.primary
         check.contentMode = .scaleAspectFit
         check.translatesAutoresizingMaskIntoConstraints = false
         check.widthAnchor.constraint(equalToConstant: 14).isActive = true
@@ -401,18 +388,16 @@ class ScreenShareModalViewController: UIViewController {
     }
 
     private func makeStartPill() -> UIView {
-        let pill = GradientBackedView()
+        let pill = UIView()
         pill.translatesAutoresizingMaskIntoConstraints = false
-        pill.gradientLayer.colors = [Palette.gradientStart.cgColor, Palette.gradientEnd.cgColor]
-        pill.gradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
-        pill.gradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
+        pill.backgroundColor = CallStyle.theme.primary
         pill.layer.cornerRadius = 10
         pill.layer.masksToBounds = true
 
         let label = UILabel()
-        label.text = Copy.mockStartButton
+        label.text = L10n(Copy.mockStartButton)
         label.font = .systemFont(ofSize: 11, weight: .semibold)
-        label.textColor = .white
+        label.textColor = CallStyle.theme.primaryContrast
         label.translatesAutoresizingMaskIntoConstraints = false
         pill.addSubview(label)
         NSLayoutConstraint.activate([

@@ -4,6 +4,8 @@
 //
 //  PiP shows profile images (AI avatar large + user avatar small inset)
 //  instead of live video streams. Audio continues in background.
+//  Styled like the web in-call stage: themed gradient, dark glass pills,
+//  green speaking / amber thinking state (colours from CallTheme).
 //
 
 import UIKit
@@ -73,11 +75,11 @@ extension DailyCallViewController {
     @available(iOS 15.0, *)
     private func buildPipLiveVideoContent(in pipVC: AVPictureInPictureVideoCallViewController) {
         pipVC.view.subviews.forEach { $0.removeFromSuperview() }
-        pipVC.view.backgroundColor = .black
+        pipVC.view.backgroundColor = CallTheme.slate900
 
         let remoteView = VideoView()
         remoteView.translatesAutoresizingMaskIntoConstraints = false
-        remoteView.backgroundColor = .black
+        remoteView.backgroundColor = CallTheme.slate900
         remoteView.track = newRemoteVideoView.track
         pipVC.view.addSubview(remoteView)
         self.pipRemoteVideoView = remoteView
@@ -86,14 +88,14 @@ extension DailyCallViewController {
         localContainer.translatesAutoresizingMaskIntoConstraints = false
         localContainer.layer.cornerRadius = 8
         localContainer.layer.borderWidth = 1.5
-        localContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        localContainer.layer.borderColor = CallTheme.whiteAlpha(0.85).cgColor
         localContainer.clipsToBounds = true
-        localContainer.backgroundColor = UIColor(white: 0.1, alpha: 1.0)
+        localContainer.backgroundColor = CallTheme.slate800
         pipVC.view.addSubview(localContainer)
 
         let localView = VideoView()
         localView.translatesAutoresizingMaskIntoConstraints = false
-        localView.backgroundColor = .black
+        localView.backgroundColor = CallTheme.slate800
         localView.track = newLocalVideoView.track
         localContainer.addSubview(localView)
         self.pipLocalVideoView = localView
@@ -126,15 +128,16 @@ extension DailyCallViewController {
 
     @available(iOS 15.0, *)
     private func buildPipStatusOverlays(in hostView: UIView, aiHost: UIView, userHost: UIView) {
-        // AI name pill (top-center of the PiP)
+        // AI name pill (top-center of the PiP) — dark glass like the web tiles
         let aiName = UILabel()
         aiName.translatesAutoresizingMaskIntoConstraints = false
-        aiName.text = coachName.isEmpty ? "AI Coach" : coachName
+        aiName.text = coachName.isEmpty ? L10n("AI Coach") : coachName
         aiName.textColor = .white
-        aiName.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        aiName.font = UIFont.systemFont(ofSize: 13, weight: .medium)
         aiName.textAlignment = .center
-        aiName.backgroundColor = UIColor(white: 0, alpha: 0.55)
-        aiName.layer.cornerRadius = 10
+        aiName.lineBreakMode = .byTruncatingTail
+        aiName.backgroundColor = CallTheme.glass(0.62)
+        aiName.layer.cornerRadius = 11
         aiName.layer.masksToBounds = true
         aiName.setContentHuggingPriority(.required, for: .horizontal)
         hostView.addSubview(aiName)
@@ -142,10 +145,11 @@ extension DailyCallViewController {
 
         // AI state pill — icon-only, pinned to the bottom-LEFT of the PiP
         // window. The animated icon alone conveys state; no label text.
+        // Its fill follows the state (glass / amber / green), see render below.
         let stateContainer = UIView()
         stateContainer.translatesAutoresizingMaskIntoConstraints = false
-        stateContainer.backgroundColor = UIColor(white: 0, alpha: 0.55)
-        stateContainer.layer.cornerRadius = 10
+        stateContainer.backgroundColor = CallTheme.glass(0.62)
+        stateContainer.layer.cornerRadius = 11
         stateContainer.layer.masksToBounds = true
         hostView.addSubview(stateContainer)
         self.pipAiStateContainer = stateContainer
@@ -164,7 +168,7 @@ extension DailyCallViewController {
         NSLayoutConstraint.activate([
             aiName.topAnchor.constraint(equalTo: hostView.topAnchor, constant: 6),
             aiName.centerXAnchor.constraint(equalTo: hostView.centerXAnchor),
-            aiName.heightAnchor.constraint(equalToConstant: 20),
+            aiName.heightAnchor.constraint(equalToConstant: 22),
             aiName.leadingAnchor.constraint(greaterThanOrEqualTo: hostView.leadingAnchor, constant: 8),
             aiName.trailingAnchor.constraint(lessThanOrEqualTo: hostView.trailingAnchor, constant: -8),
 
@@ -185,11 +189,11 @@ extension DailyCallViewController {
         // User name + speaking dot, positioned above the local inset tile.
         let userName = UILabel()
         userName.translatesAutoresizingMaskIntoConstraints = false
-        userName.text = "  \(self.userName.isEmpty ? "You" : self.userName)  "
+        userName.text = "  \(self.userName.isEmpty ? L10n("You") : self.userName)  "
         userName.textColor = .white
-        userName.font = UIFont.systemFont(ofSize: 10, weight: .semibold)
+        userName.font = UIFont.systemFont(ofSize: 10, weight: .medium)
         userName.textAlignment = .center
-        userName.backgroundColor = UIColor(white: 0, alpha: 0.55)
+        userName.backgroundColor = CallTheme.glass(0.62)
         userName.layer.cornerRadius = 8
         userName.layer.masksToBounds = true
         hostView.addSubview(userName)
@@ -197,7 +201,7 @@ extension DailyCallViewController {
 
         let userDot = UIView()
         userDot.translatesAutoresizingMaskIntoConstraints = false
-        userDot.backgroundColor = UIColor.systemGreen
+        userDot.backgroundColor = CallTheme.speaking
         userDot.layer.cornerRadius = 4
         userDot.isHidden = true
         hostView.addSubview(userDot)
@@ -223,13 +227,22 @@ extension DailyCallViewController {
         icon.subviews.forEach { $0.removeFromSuperview() }
         icon.layer.removeAllAnimations()
 
+        // Pill fill per state, as on the web stage: neutral glass while
+        // listening, solid amber while thinking, solid green while speaking.
+        let container = pipAiStateContainer
+        switch state {
+        case .listening: container?.backgroundColor = CallTheme.glass(0.62)
+        case .thinking: container?.backgroundColor = CallTheme.thinking
+        case .speaking: container?.backgroundColor = CallTheme.speaking
+        }
+
         switch state {
         case .listening:
-            label.text = "Listening"
-            // Simple static mic-ish dot.
+            label.text = L10n("Listening")
+            // Simple static neutral dot.
             let dot = UIView()
             dot.translatesAutoresizingMaskIntoConstraints = false
-            dot.backgroundColor = UIColor.white.withAlphaComponent(0.8)
+            dot.backgroundColor = CallTheme.whiteAlpha(0.85)
             dot.layer.cornerRadius = 3
             icon.addSubview(dot)
             NSLayoutConstraint.activate([
@@ -240,43 +253,49 @@ extension DailyCallViewController {
             ])
 
         case .thinking:
-            label.text = "Thinking"
-            // Three pulsing dots (cascading opacity).
-            let colors = [UIColor.systemPurple, UIColor.systemBlue, UIColor.systemTeal]
+            label.text = L10n("Thinking")
+            // Three dark-brown dots on the amber pill (web tw-orb: cascading
+            // scale + opacity).
             for i in 0..<3 {
                 let d = UIView()
                 d.translatesAutoresizingMaskIntoConstraints = false
-                d.backgroundColor = colors[i].withAlphaComponent(0.95)
+                d.backgroundColor = CallTheme.thinkingDots
                 d.layer.cornerRadius = 2
                 icon.addSubview(d)
                 NSLayoutConstraint.activate([
                     d.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
-                    d.leadingAnchor.constraint(equalTo: icon.leadingAnchor, constant: CGFloat(i * 5)),
+                    d.leadingAnchor.constraint(equalTo: icon.leadingAnchor, constant: CGFloat(1 + i * 5)),
                     d.widthAnchor.constraint(equalToConstant: 4),
                     d.heightAnchor.constraint(equalToConstant: 4),
                 ])
-                let anim = CABasicAnimation(keyPath: "opacity")
-                anim.fromValue = 0.3
-                anim.toValue = 1.0
-                anim.duration = 0.6
-                anim.autoreverses = true
-                anim.repeatCount = .infinity
-                anim.beginTime = CACurrentMediaTime() + Double(i) * 0.18
-                d.layer.add(anim, forKey: "pulse")
+                let scale = CABasicAnimation(keyPath: "transform.scale")
+                scale.fromValue = 0.6
+                scale.toValue = 1.15
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.4
+                fade.toValue = 1.0
+                let group = CAAnimationGroup()
+                group.animations = [scale, fade]
+                group.duration = 0.6
+                group.autoreverses = true
+                group.repeatCount = .infinity
+                group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                group.beginTime = CACurrentMediaTime() + Double(i) * 0.18
+                d.layer.add(group, forKey: "pulse")
             }
 
         case .speaking:
-            label.text = "Speaking"
-            // Three bouncing bars (audio-equalizer).
+            label.text = L10n("Speaking")
+            // Three bouncing white bars (audio-equalizer) on the green pill.
             for i in 0..<3 {
                 let bar = UIView()
                 bar.translatesAutoresizingMaskIntoConstraints = false
-                bar.backgroundColor = UIColor.systemGreen
-                bar.layer.cornerRadius = 1
+                bar.backgroundColor = .white
+                bar.layer.cornerRadius = 1.5
                 icon.addSubview(bar)
                 NSLayoutConstraint.activate([
                     bar.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
-                    bar.leadingAnchor.constraint(equalTo: icon.leadingAnchor, constant: CGFloat(i * 5)),
+                    bar.leadingAnchor.constraint(equalTo: icon.leadingAnchor, constant: CGFloat(2 + i * 5)),
                     bar.widthAnchor.constraint(equalToConstant: 3),
                     bar.heightAnchor.constraint(equalToConstant: 10),
                 ])
@@ -327,29 +346,40 @@ extension DailyCallViewController {
     @available(iOS 15.0, *)
     private func buildPipProfileContent(in pipVC: AVPictureInPictureVideoCallViewController) {
         pipVC.view.subviews.forEach { $0.removeFromSuperview() }
+        pipVC.view.backgroundColor = CallTheme.slate900
 
-        // Dark gradient background
-        let bgView = UIView()
+        // Themed stage background (web: 150deg gradient-top → primary 45% →
+        // gradient-bottom). GradientView's layer follows Auto Layout, so no
+        // manual frame sync is needed.
+        let theme = CallStyle.theme
+        let bgView = GradientView()
         bgView.translatesAutoresizingMaskIntoConstraints = false
+        bgView.clipsToBounds = true
+        bgView.backgroundColor = theme.primaryShade
+        bgView.gradientLayer.colors = theme.stageColors
+        bgView.gradientLayer.locations = theme.stageLocations
+        RoleplayStageView.apply150Degrees(to: bgView.gradientLayer)
         pipVC.view.addSubview(bgView)
 
-        let gradient = CAGradientLayer()
-        gradient.colors = [
-            UIColor(red: 0.08, green: 0.11, blue: 0.19, alpha: 1.0).cgColor,
-            UIColor(red: 0.14, green: 0.18, blue: 0.28, alpha: 1.0).cgColor,
-        ]
-        gradient.startPoint = CGPoint(x: 0, y: 0)
-        gradient.endPoint = CGPoint(x: 1, y: 1)
-        bgView.layer.insertSublayer(gradient, at: 0)
+        // Top → bottom fade to black 0.3, as on the web stage.
+        let fadeView = GradientView()
+        fadeView.translatesAutoresizingMaskIntoConstraints = false
+        fadeView.isUserInteractionEnabled = false
+        fadeView.setColors([UIColor.black.withAlphaComponent(0), UIColor.black.withAlphaComponent(0.3)])
+        bgView.addSubview(fadeView)
 
         NSLayoutConstraint.activate([
             bgView.topAnchor.constraint(equalTo: pipVC.view.topAnchor),
             bgView.leadingAnchor.constraint(equalTo: pipVC.view.leadingAnchor),
             bgView.trailingAnchor.constraint(equalTo: pipVC.view.trailingAnchor),
             bgView.bottomAnchor.constraint(equalTo: pipVC.view.bottomAnchor),
+
+            fadeView.topAnchor.constraint(equalTo: bgView.topAnchor),
+            fadeView.leadingAnchor.constraint(equalTo: bgView.leadingAnchor),
+            fadeView.trailingAnchor.constraint(equalTo: bgView.trailingAnchor),
+            fadeView.bottomAnchor.constraint(equalTo: bgView.bottomAnchor),
         ])
 
-        // Resize gradient on layout
         bgView.accessibilityIdentifier = "pip_bg"
 
         // --- AI Avatar (large, centered) ---
@@ -359,36 +389,39 @@ extension DailyCallViewController {
         aiAvatar.clipsToBounds = true
         aiAvatar.layer.cornerRadius = aiSize / 2
         aiAvatar.layer.borderWidth = 2.5
-        aiAvatar.layer.borderColor = UIColor.white.withAlphaComponent(0.4).cgColor
+        aiAvatar.layer.borderColor = CallTheme.speaking.cgColor
         aiAvatar.translatesAutoresizingMaskIntoConstraints = false
         bgView.addSubview(aiAvatar)
 
-        // Load AI image
-        if let urlStr = coachProfileImageURL, let url = URL(string: urlStr) {
-            loadProfileImage(from: url) { [weak aiAvatar] img in
-                DispatchQueue.main.async { aiAvatar?.image = img }
+        // Seed with the cached image or theme initials, then load the URL
+        // (CallImageLoader handles SVG + data: URLs and completes on main).
+        aiAvatar.image = coachProfileImage ?? generateDefaultProfileImage(for: coachName)
+        if let urlStr = coachProfileImageURL {
+            CallImageLoader.shared.load(urlStr) { [weak aiAvatar] img in
+                if let img = img { aiAvatar?.image = img }
             }
-        } else if let img = coachProfileImage {
-            aiAvatar.image = img
-        } else {
-            aiAvatar.image = generateDefaultProfileImage(for: coachName)
         }
 
         // AI name label
         let aiName = UILabel()
-        aiName.text = coachName
+        aiName.text = coachName.isEmpty ? L10n("AI Coach") : coachName
         aiName.textColor = .white
         aiName.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
         aiName.textAlignment = .center
+        aiName.lineBreakMode = .byTruncatingTail
+        aiName.layer.shadowColor = UIColor.black.cgColor
+        aiName.layer.shadowOpacity = 0.3
+        aiName.layer.shadowRadius = 2
+        aiName.layer.shadowOffset = CGSize(width: 0, height: 1)
         aiName.translatesAutoresizingMaskIntoConstraints = false
         bgView.addSubview(aiName)
 
-        // Pulsing ring around AI avatar (indicates active call)
+        // Pulsing speaking-green ring around AI avatar (indicates active call)
         let pulseRing = UIView()
         pulseRing.layer.cornerRadius = (aiSize + 12) / 2
-        pulseRing.layer.borderWidth = 1.5
-        pulseRing.layer.borderColor = UIColor.systemGreen.withAlphaComponent(0.4).cgColor
-        pulseRing.backgroundColor = .clear
+        pulseRing.layer.borderWidth = 2
+        pulseRing.layer.borderColor = CallTheme.speaking.withAlphaComponent(0.55).cgColor
+        pulseRing.backgroundColor = CallTheme.speaking.withAlphaComponent(0.12)
         pulseRing.translatesAutoresizingMaskIntoConstraints = false
         bgView.insertSubview(pulseRing, belowSubview: aiAvatar)
 
@@ -412,21 +445,21 @@ extension DailyCallViewController {
             pulseRing.widthAnchor.constraint(equalToConstant: aiSize + 12),
             pulseRing.heightAnchor.constraint(equalToConstant: aiSize + 12),
 
-            aiName.topAnchor.constraint(equalTo: aiAvatar.bottomAnchor, constant: 6),
+            aiName.topAnchor.constraint(equalTo: aiAvatar.bottomAnchor, constant: 8),
             aiName.centerXAnchor.constraint(equalTo: bgView.centerXAnchor),
             aiName.leadingAnchor.constraint(greaterThanOrEqualTo: bgView.leadingAnchor, constant: 8),
             aiName.trailingAnchor.constraint(lessThanOrEqualTo: bgView.trailingAnchor, constant: -8),
         ])
 
-        // --- User Avatar (small inset, bottom-right) ---
+        // --- User chip (dark glass pill, bottom-right) ---
         let userSize: CGFloat = 36
         let pad: CGFloat = 8
 
         let userContainer = UIView()
-        userContainer.backgroundColor = UIColor.black.withAlphaComponent(0.4)
-        userContainer.layer.cornerRadius = 8
+        userContainer.backgroundColor = CallTheme.glass(0.62)
+        userContainer.layer.cornerRadius = (userSize + 8) / 2
         userContainer.layer.borderWidth = 1
-        userContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.3).cgColor
+        userContainer.layer.borderColor = CallTheme.whiteAlpha(0.12).cgColor
         userContainer.translatesAutoresizingMaskIntoConstraints = false
         bgView.addSubview(userContainer)
 
@@ -435,95 +468,100 @@ extension DailyCallViewController {
         userAvatar.clipsToBounds = true
         userAvatar.layer.cornerRadius = userSize / 2
         userAvatar.layer.borderWidth = 1.5
-        userAvatar.layer.borderColor = UIColor.white.withAlphaComponent(0.5).cgColor
+        userAvatar.layer.borderColor = CallTheme.whiteAlpha(0.85).cgColor
         userAvatar.translatesAutoresizingMaskIntoConstraints = false
         userContainer.addSubview(userAvatar)
 
-        // Load user image
-        if let urlStr = userProfileImageURL, let url = URL(string: urlStr) {
-            loadProfileImage(from: url) { [weak userAvatar] img in
-                DispatchQueue.main.async { userAvatar?.image = img }
+        userAvatar.image = userProfileImage ?? generateDefaultProfileImage(for: self.userName)
+        if let urlStr = userProfileImageURL {
+            CallImageLoader.shared.load(urlStr) { [weak userAvatar] img in
+                if let img = img { userAvatar?.image = img }
             }
-        } else if let img = userProfileImage {
-            userAvatar.image = img
-        } else {
-            userAvatar.image = generateDefaultProfileImage(for: userName)
         }
 
         let userName = UILabel()
-        userName.text = self.userName
-        userName.textColor = UIColor.white.withAlphaComponent(0.8)
-        userName.font = UIFont.systemFont(ofSize: 9, weight: .medium)
+        userName.text = self.userName.isEmpty ? L10n("You") : self.userName
+        userName.textColor = .white
+        userName.font = UIFont.systemFont(ofSize: 10, weight: .medium)
+        userName.lineBreakMode = .byTruncatingTail
         userName.translatesAutoresizingMaskIntoConstraints = false
         userContainer.addSubview(userName)
 
         NSLayoutConstraint.activate([
             userContainer.trailingAnchor.constraint(equalTo: bgView.trailingAnchor, constant: -pad),
             userContainer.bottomAnchor.constraint(equalTo: bgView.bottomAnchor, constant: -pad),
+            userContainer.widthAnchor.constraint(lessThanOrEqualTo: bgView.widthAnchor, multiplier: 0.6),
 
-            userAvatar.leadingAnchor.constraint(equalTo: userContainer.leadingAnchor, constant: 5),
+            userAvatar.leadingAnchor.constraint(equalTo: userContainer.leadingAnchor, constant: 4),
             userAvatar.centerYAnchor.constraint(equalTo: userContainer.centerYAnchor),
             userAvatar.widthAnchor.constraint(equalToConstant: userSize),
             userAvatar.heightAnchor.constraint(equalToConstant: userSize),
 
-            userName.leadingAnchor.constraint(equalTo: userAvatar.trailingAnchor, constant: 5),
-            userName.trailingAnchor.constraint(equalTo: userContainer.trailingAnchor, constant: -6),
+            userName.leadingAnchor.constraint(equalTo: userAvatar.trailingAnchor, constant: 6),
+            userName.trailingAnchor.constraint(equalTo: userContainer.trailingAnchor, constant: -10),
             userName.centerYAnchor.constraint(equalTo: userContainer.centerYAnchor),
 
             userContainer.topAnchor.constraint(equalTo: userAvatar.topAnchor, constant: -4),
             userContainer.bottomAnchor.constraint(equalTo: userAvatar.bottomAnchor, constant: 4),
         ])
 
-        // --- "In Call" indicator (top-left) ---
+        // --- "In Call" badge (top-left): glass pill + blinking green live dot,
+        // like the web call bar's .tw-callbar__live ---
         let callBadge = UIView()
-        callBadge.backgroundColor = UIColor.systemGreen.withAlphaComponent(0.2)
-        callBadge.layer.cornerRadius = 8
-        callBadge.layer.borderWidth = 1
-        callBadge.layer.borderColor = UIColor.systemGreen.withAlphaComponent(0.3).cgColor
+        callBadge.backgroundColor = CallTheme.glass(0.62)
+        callBadge.layer.cornerRadius = 9
         callBadge.translatesAutoresizingMaskIntoConstraints = false
         bgView.addSubview(callBadge)
 
+        // Halo stands in for the web dot's 3px rgba(34,197,94,.25) box-shadow.
+        let callHalo = UIView()
+        callHalo.backgroundColor = CallTheme.speaking.withAlphaComponent(0.25)
+        callHalo.layer.cornerRadius = 5
+        callHalo.translatesAutoresizingMaskIntoConstraints = false
+        callBadge.addSubview(callHalo)
+
         let callDot = UIView()
-        callDot.backgroundColor = UIColor.systemGreen
+        callDot.backgroundColor = CallTheme.speaking
         callDot.layer.cornerRadius = 3
         callDot.translatesAutoresizingMaskIntoConstraints = false
-        callBadge.addSubview(callDot)
+        callHalo.addSubview(callDot)
 
         let callLabel = UILabel()
-        callLabel.text = "In Call"
-        callLabel.textColor = UIColor.systemGreen
-        callLabel.font = UIFont.systemFont(ofSize: 9, weight: .bold)
+        callLabel.text = L10n("In Call")
+        callLabel.textColor = .white
+        callLabel.font = UIFont.systemFont(ofSize: 10, weight: .semibold)
         callLabel.translatesAutoresizingMaskIntoConstraints = false
         callBadge.addSubview(callLabel)
 
-        // Blink the dot
+        // Blink the dot (web tw-blink: 1.6s, opacity 1 → 0.4)
         let blink = CABasicAnimation(keyPath: "opacity")
         blink.fromValue = 1.0
-        blink.toValue = 0.3
-        blink.duration = 1.0
+        blink.toValue = 0.4
+        blink.duration = 0.8
         blink.autoreverses = true
         blink.repeatCount = .infinity
-        callDot.layer.add(blink, forKey: "blink")
+        blink.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        callHalo.layer.add(blink, forKey: "blink")
 
         NSLayoutConstraint.activate([
             callBadge.topAnchor.constraint(equalTo: bgView.topAnchor, constant: 6),
             callBadge.leadingAnchor.constraint(equalTo: bgView.leadingAnchor, constant: 6),
+            callBadge.heightAnchor.constraint(equalToConstant: 18),
 
-            callDot.leadingAnchor.constraint(equalTo: callBadge.leadingAnchor, constant: 6),
-            callDot.centerYAnchor.constraint(equalTo: callBadge.centerYAnchor),
+            callHalo.leadingAnchor.constraint(equalTo: callBadge.leadingAnchor, constant: 5),
+            callHalo.centerYAnchor.constraint(equalTo: callBadge.centerYAnchor),
+            callHalo.widthAnchor.constraint(equalToConstant: 10),
+            callHalo.heightAnchor.constraint(equalToConstant: 10),
+
+            callDot.centerXAnchor.constraint(equalTo: callHalo.centerXAnchor),
+            callDot.centerYAnchor.constraint(equalTo: callHalo.centerYAnchor),
             callDot.widthAnchor.constraint(equalToConstant: 6),
             callDot.heightAnchor.constraint(equalToConstant: 6),
 
-            callLabel.leadingAnchor.constraint(equalTo: callDot.trailingAnchor, constant: 4),
-            callLabel.trailingAnchor.constraint(equalTo: callBadge.trailingAnchor, constant: -6),
-            callLabel.topAnchor.constraint(equalTo: callBadge.topAnchor, constant: 3),
-            callLabel.bottomAnchor.constraint(equalTo: callBadge.bottomAnchor, constant: -3),
+            callLabel.leadingAnchor.constraint(equalTo: callHalo.trailingAnchor, constant: 5),
+            callLabel.trailingAnchor.constraint(equalTo: callBadge.trailingAnchor, constant: -8),
+            callLabel.centerYAnchor.constraint(equalTo: callBadge.centerYAnchor),
         ])
-
-        // Resize gradient layer when layout changes
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            gradient.frame = bgView.bounds
-        }
     }
 
     // MARK: - Setup
@@ -757,7 +795,9 @@ extension DailyCallViewController {
                 self.newRemoteVideoView.alpha = 1.0
                 self.newContentContainerView.alpha = 1.0
 
-                // Resize gradient in PiP content if needed
+                // Resize gradient in PiP content if needed (the audio-only
+                // background is now an Auto Layout GradientView, so this is a
+                // harmless no-op kept for safety)
                 if #available(iOS 15.0, *) {
                     if let pipVC = self.pipVideoCallViewControllerStorage as? AVPictureInPictureVideoCallViewController,
                        let bgView = pipVC.view.subviews.first(where: { $0.accessibilityIdentifier == "pip_bg" }),
@@ -776,24 +816,17 @@ extension DailyCallViewController {
 
     // MARK: - Helpers
 
+    /// Kept for existing callers. Goes through CallImageLoader so SVG and
+    /// data: URLs work too; the completion runs on the main thread.
     func loadProfileImage(from url: URL, completion: @escaping (UIImage?) -> Void) {
-        URLSession.shared.dataTask(with: url) { data, _, error in
-            guard error == nil, let data = data, let image = UIImage(data: data) else { completion(nil); return }
+        CallImageLoader.shared.load(url.absoluteString) { image in
             completion(image)
-        }.resume()
+        }
     }
 
+    /// Theme-coloured initials avatar (shared with the rest of the call UI).
     func generateDefaultProfileImage(for name: String) -> UIImage? {
-        let initials = name.components(separatedBy: " ").prefix(2).compactMap { $0.first }.map { String($0).uppercased() }.joined()
-        let size = CGSize(width: 80, height: 80)
-        return UIGraphicsImageRenderer(size: size).image { ctx in
-            let colors = [UIColor.systemBlue.cgColor, UIColor.systemPurple.cgColor]
-            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0, 1])!
-            ctx.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
-            let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 32, weight: .bold), .foregroundColor: UIColor.white]
-            let ts = initials.size(withAttributes: attrs)
-            initials.draw(in: CGRect(x: (size.width-ts.width)/2, y: (size.height-ts.height)/2, width: ts.width, height: ts.height), withAttributes: attrs)
-        }
+        return callInitialsImage(for: name)
     }
 }
 

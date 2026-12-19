@@ -1,6 +1,6 @@
 {
   "name": "smartwinnr-capacitor-daily",
-  "version": "2.0.19",
+  "version": "2.0.20",
   "description": "A capacitor plugin for ionic app which allows to use the daily.co call functionality",
   "main": "dist/plugin.cjs.js",
   "module": "dist/esm/index.js",
@@ -77,5 +77,8 @@
     "android": {
       "src": "android"
     }
+  },
+  "dependencies": {
+    "smartwinnr-capacitor-daily": "^2.0.18"
   }
 }

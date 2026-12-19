@@ -163,91 +163,81 @@ extension DailyCallViewController {
 
     func updateSpeakingIndicator(for participantId: ParticipantID, isSpeaking: Bool) {
         let isLocalParticipant = participantId == callClient.participants.local.id
-        let videoContainer = isLocalParticipant ? newLocalVideoContainer : newRemoteVideoContainer
         let indicatorRow = isLocalParticipant ? localIndicatorRow : remoteIndicatorRow
 
-        // In audio-only mode, animate on the avatar view (it covers the container)
-        // In video mode, animate on the video container itself
-        let targetView: UIView
-        if isAudioModeOnly {
-            targetView = isLocalParticipant ? localAvatarView : remoteAvatarView
-        } else {
-            targetView = videoContainer
-        }
-
         print("[AudioDebug] updateSpeakingIndicator - isLocal: \(isLocalParticipant), isSpeaking: \(isSpeaking), isAudioMode: \(isAudioModeOnly)")
-        print("[AudioDebug]   targetView: \(targetView), frame: \(targetView.frame), window: \(String(describing: targetView.window))")
-        print("[AudioDebug]   targetView.isHidden: \(targetView.isHidden), alpha: \(targetView.alpha)")
-        print("[AudioDebug]   targetView.layer.masksToBounds: \(targetView.layer.masksToBounds), clipsToBounds: \(targetView.clipsToBounds)")
-        print("[AudioDebug]   targetView.superview: \(String(describing: targetView.superview)), superview.isHidden: \(targetView.superview?.isHidden ?? true)")
-        print("[AudioDebug]   newContentContainerView.alpha: \(newContentContainerView.alpha), isHidden: \(newContentContainerView.isHidden)")
 
         if isSpeaking {
-            // Ensure the target is visible and not clipping border/shadow
-            if isAudioModeOnly {
-                targetView.clipsToBounds = false
-                targetView.layer.masksToBounds = false
-            }
-
-            targetView.layer.borderColor = UIColor.systemBlue.cgColor
-            targetView.layer.borderWidth = 3.0
-            targetView.layer.shadowColor = UIColor.systemBlue.cgColor
-            targetView.layer.shadowRadius = 15.0
-            targetView.layer.shadowOpacity = 0.6
-            targetView.layer.shadowOffset = CGSize.zero
-
-            // Also set shadowPath for better rendering performance
-            targetView.layer.shadowPath = UIBezierPath(roundedRect: targetView.bounds, cornerRadius: targetView.layer.cornerRadius).cgPath
-
-            // Animate both shadow and border for a visible pulse effect
-            let shadowPulse = CABasicAnimation(keyPath: "shadowOpacity")
-            shadowPulse.fromValue = 0.4
-            shadowPulse.toValue = 0.9
-
-            let shadowRadiusPulse = CABasicAnimation(keyPath: "shadowRadius")
-            shadowRadiusPulse.fromValue = 8.0
-            shadowRadiusPulse.toValue = 20.0
-
-            let borderColorPulse = CABasicAnimation(keyPath: "borderColor")
-            borderColorPulse.fromValue = UIColor.systemBlue.withAlphaComponent(0.6).cgColor
-            borderColorPulse.toValue = UIColor.systemBlue.cgColor
-
-            let borderWidthPulse = CABasicAnimation(keyPath: "borderWidth")
-            borderWidthPulse.fromValue = 2.0
-            borderWidthPulse.toValue = 4.0
-
-            let pulseGroup = CAAnimationGroup()
-            pulseGroup.animations = [shadowPulse, shadowRadiusPulse, borderColorPulse, borderWidthPulse]
-            pulseGroup.duration = 1.0
-            pulseGroup.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            pulseGroup.autoreverses = true
-            pulseGroup.repeatCount = .infinity
-            targetView.layer.add(pulseGroup, forKey: "speaking_pulse")
-
-            print("[AudioDebug]   ✅ Applied speaking border + pulse animation on targetView")
-            print("[AudioDebug]   borderWidth: \(targetView.layer.borderWidth), shadowOpacity: \(targetView.layer.shadowOpacity)")
-
+            setTileRing(isLocal: isLocalParticipant, state: .speaking)
             addSpeakingPill(to: indicatorRow, participantId: participantId)
         } else {
-            if isAudioModeOnly {
-                // Restore avatar default — no border, no shadow
-                // Don't set masksToBounds — avatar view needs it off for future animations
-                targetView.layer.borderColor = UIColor.clear.cgColor
-                targetView.layer.borderWidth = 0
-                targetView.layer.shadowOpacity = 0
-                targetView.layer.shadowPath = nil
-            } else {
-                // Restore video container default — no border/shadow (card wrapper provides that)
-                targetView.layer.borderColor = UIColor.clear.cgColor
-                targetView.layer.borderWidth = 0
-                targetView.layer.shadowOpacity = 0
+            // The AI may still be thinking after it stops speaking; the thinking
+            // pill's presence decides which ring stays.
+            let stillThinking = !isLocalParticipant && remoteIndicatorRow.subviews.contains {
+                $0.accessibilityIdentifier == "thinking_\(participantId)"
             }
-            targetView.layer.removeAnimation(forKey: "speaking_pulse")
-
-            print("[AudioDebug]   ❌ Removed speaking animation from targetView")
-
+            setTileRing(isLocal: isLocalParticipant, state: stillThinking ? .thinking : .none)
             removeSpeakingPill(from: indicatorRow, participantId: participantId)
         }
+    }
+
+    enum TileRingState { case none, speaking, thinking }
+
+    /// Web two-way tile: a 3pt state-colour ring with a thin white line inside it,
+    /// drawn above the picture, plus a pulsing outer glow (speaking only pulses).
+    func setTileRing(isLocal: Bool, state: TileRingState) {
+        let ringView = isLocal ? localTileRingView : remoteTileRingView
+        let wrapper = isLocal ? localTileWrapper : remoteTileWrapper
+
+        ringView.layer.removeAnimation(forKey: "ring_glow")
+        wrapper.layer.removeAnimation(forKey: "tile_glow")
+        ringView.layer.sublayers?.filter { $0.name == "ring_inner" }.forEach { $0.removeFromSuperlayer() }
+
+        guard state != .none else {
+            UIView.animate(withDuration: 0.2) { ringView.alpha = 0 }
+            wrapper.layer.shadowColor = UIColor.black.cgColor
+            wrapper.layer.shadowOffset = CGSize(width: 0, height: 16)
+            wrapper.layer.shadowRadius = 22
+            wrapper.layer.shadowOpacity = 0.45
+            return
+        }
+
+        let color = state == .speaking ? CallTheme.speaking : CallTheme.thinking
+        ringView.layer.borderColor = color.cgColor
+        ringView.layer.borderWidth = 3
+
+        // Thin white line just inside the coloured ring
+        let inner = CAShapeLayer()
+        inner.name = "ring_inner"
+        let insetRect = ringView.bounds.insetBy(dx: 4, dy: 4)
+        inner.path = UIBezierPath(roundedRect: insetRect, cornerRadius: max(0, ringView.layer.cornerRadius - 4)).cgPath
+        inner.fillColor = UIColor.clear.cgColor
+        inner.strokeColor = UIColor.white.withAlphaComponent(0.9).cgColor
+        inner.lineWidth = 2
+        ringView.layer.addSublayer(inner)
+
+        UIView.animate(withDuration: 0.2) { ringView.alpha = 1 }
+
+        wrapper.layer.shadowColor = color.cgColor
+        wrapper.layer.shadowOffset = .zero
+        wrapper.layer.shadowRadius = state == .speaking ? 22 : 16
+        wrapper.layer.shadowOpacity = state == .speaking ? 0.45 : 0.35
+
+        guard state == .speaking else { return }
+        // tw-speak-glow: 1.6s breathing glow
+        let radius = CABasicAnimation(keyPath: "shadowRadius")
+        radius.fromValue = 16
+        radius.toValue = 30
+        let opacity = CABasicAnimation(keyPath: "shadowOpacity")
+        opacity.fromValue = 0.35
+        opacity.toValue = 0.6
+        let glow = CAAnimationGroup()
+        glow.animations = [radius, opacity]
+        glow.duration = 0.8
+        glow.autoreverses = true
+        glow.repeatCount = .infinity
+        glow.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        wrapper.layer.add(glow, forKey: "tile_glow")
     }
 
     // Match web: .speaking-indicator pill with mic icon + eq bars
@@ -258,15 +248,18 @@ extension DailyCallViewController {
 
         let pill = UIView()
         pill.accessibilityIdentifier = tag
-        pill.backgroundColor = UIColor(red: 0.06, green: 0.73, blue: 0.51, alpha: 0.1) // rgba(16,185,129,0.1)
+        // Web two-way: solid green pill with white mic and bars
+        pill.backgroundColor = CallTheme.speaking
         pill.layer.cornerRadius = 14
-        pill.layer.borderWidth = 1
-        pill.layer.borderColor = UIColor(red: 0.06, green: 0.73, blue: 0.51, alpha: 0.2).cgColor
+        pill.layer.shadowColor = CallTheme.speaking.cgColor
+        pill.layer.shadowOffset = CGSize(width: 0, height: 4)
+        pill.layer.shadowRadius = 7
+        pill.layer.shadowOpacity = 0.8
         pill.translatesAutoresizingMaskIntoConstraints = false
 
         // Mic icon
         let micIcon = UIImageView(image: UIImage(systemName: "mic.fill"))
-        micIcon.tintColor = UIColor(red: 0.02, green: 0.59, blue: 0.41, alpha: 1.0) // #059669
+        micIcon.tintColor = .white
         micIcon.contentMode = .scaleAspectFit
         micIcon.translatesAutoresizingMaskIntoConstraints = false
 
@@ -283,7 +276,7 @@ extension DailyCallViewController {
 
         for i in 0..<4 {
             let bar = UIView()
-            bar.backgroundColor = UIColor(red: 0.06, green: 0.73, blue: 0.51, alpha: 1.0)
+            bar.backgroundColor = .white
             bar.layer.cornerRadius = 1.5
             bar.translatesAutoresizingMaskIntoConstraints = false
             barsStack.addArrangedSubview(bar)
@@ -330,13 +323,13 @@ extension DailyCallViewController {
             pill.leadingAnchor.constraint(equalTo: indicatorRow.leadingAnchor),
             pill.centerYAnchor.constraint(equalTo: indicatorRow.centerYAnchor),
             pill.heightAnchor.constraint(equalToConstant: 28),
-            micIcon.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 8),
+            micIcon.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 11),
             micIcon.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
             micIcon.widthAnchor.constraint(equalToConstant: 14),
             micIcon.heightAnchor.constraint(equalToConstant: 14),
             barsStack.leadingAnchor.constraint(equalTo: micIcon.trailingAnchor, constant: 5),
             barsStack.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-            barsStack.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -8),
+            barsStack.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -11),
         ])
 
         pill.alpha = 0
@@ -389,13 +382,15 @@ extension DailyCallViewController {
         }
         print("[AudioDebug]   remoteIndicatorRow frame: \(remoteIndicatorRow.frame), isHidden: \(remoteIndicatorRow.isHidden), window: \(String(describing: remoteIndicatorRow.window))")
 
-        // Match web: .thinking-indicator pill with purple orb dots
+        // Web two-way: amber pill with dark brown dots
         let pill = UIView()
         pill.accessibilityIdentifier = tag
-        pill.backgroundColor = UIColor(red: 0.55, green: 0.36, blue: 0.96, alpha: 0.1) // rgba(139,92,246,0.1)
+        pill.backgroundColor = CallTheme.thinking
         pill.layer.cornerRadius = 14
-        pill.layer.borderWidth = 1
-        pill.layer.borderColor = UIColor(red: 0.55, green: 0.36, blue: 0.96, alpha: 0.2).cgColor
+        pill.layer.shadowColor = CallTheme.thinking.cgColor
+        pill.layer.shadowOffset = CGSize(width: 0, height: 4)
+        pill.layer.shadowRadius = 7
+        pill.layer.shadowOpacity = 0.8
         pill.translatesAutoresizingMaskIntoConstraints = false
 
         // 3 orb dots
@@ -405,10 +400,9 @@ extension DailyCallViewController {
         dotsStack.alignment = .center
         dotsStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let purple = UIColor(red: 0.55, green: 0.36, blue: 0.96, alpha: 1.0) // #8b5cf6
         for i in 0..<3 {
             let dot = UIView()
-            dot.backgroundColor = purple
+            dot.backgroundColor = CallTheme.thinkingDots
             dot.layer.cornerRadius = 3
             dot.translatesAutoresizingMaskIntoConstraints = false
             dotsStack.addArrangedSubview(dot)
@@ -443,9 +437,15 @@ extension DailyCallViewController {
             pill.heightAnchor.constraint(equalToConstant: 28),
             dotsStack.centerXAnchor.constraint(equalTo: pill.centerXAnchor),
             dotsStack.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-            dotsStack.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 10),
-            dotsStack.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -10),
+            dotsStack.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 11),
+            dotsStack.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -11),
         ])
+
+        // Amber ring unless the AI is speaking (speaking wins)
+        let aiSpeaking = remoteIndicatorRow.subviews.contains { $0.accessibilityIdentifier == "speaking_pill_\(participantId)" }
+        if !aiSpeaking {
+            setTileRing(isLocal: false, state: .thinking)
+        }
 
         pill.alpha = 0
         pill.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
@@ -457,6 +457,11 @@ extension DailyCallViewController {
 
     func stopThinkingAnimation(for participantId: ParticipantID) {
         let tag = "thinking_\(participantId)"
+        let hadThinking = remoteIndicatorRow.subviews.contains { $0.accessibilityIdentifier == tag }
+        let aiSpeaking = remoteIndicatorRow.subviews.contains { $0.accessibilityIdentifier == "speaking_pill_\(participantId)" }
+        if hadThinking && !aiSpeaking {
+            setTileRing(isLocal: false, state: .none)
+        }
         for subview in remoteIndicatorRow.subviews where subview.accessibilityIdentifier == tag {
             subview.layer.removeAllAnimations()
             UIView.animate(withDuration: 0.2, animations: {
