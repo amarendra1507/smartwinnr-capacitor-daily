@@ -276,10 +276,10 @@ extension DailyCallViewController: CallClientDelegate {
     // Local mic level (0...1) — only observed during the pre-call screen so the
     // user can confirm the microphone is actually capturing before joining.
     func callClient(_ callClient: CallClient, localAudioLevel audioLevel: Float) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.preCallActive else { return }
-            self.preCallView?.setMicLevel(audioLevel)
-        }
+        // Not forwarded to the pre-call meter: before join Daily reports silence
+        // (0) here, which fought the real microphone tap (AVAudioEngine in
+        // +PreCall) and kept the "We can hear you" check from ever passing.
+        // The tap is the meter's only source.
     }
 
     func callClient(
@@ -299,11 +299,12 @@ extension DailyCallViewController: CallClientDelegate {
         if participant.info.isLocal {
             // Local participant left - no action needed
         } else {
-            let participantName = participant.info.username ?? "AI"
+            // Name the AI as the call screen does, not by its Daily user name
+            let participantName = self.coachName.isEmpty ? (participant.info.username ?? "AI") : self.coachName
             DispatchQueue.main.async {
                 let alert = UIAlertController(
-                    title: "Participant Disconnected",
-                    message: "\(participantName) has left due to network issues. Please wait while they rejoin.",
+                    title: L10n("Participant Disconnected"),
+                    message: L10n("{{name}} has left due to network issues. Please wait while they rejoin.", ["name": participantName]),
                     preferredStyle: .alert
                 )
                 self.present(alert, animated: true)

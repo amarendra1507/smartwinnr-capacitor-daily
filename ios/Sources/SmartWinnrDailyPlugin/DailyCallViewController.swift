@@ -16,12 +16,26 @@ class DailyCallViewController: UIViewController {
 
     // MARK: - UI Components
 
-    lazy var headerView = UIView()
-    lazy var headerTitleLabel = UILabel()
-    lazy var headerBackButton = UIButton()
+    // Themed backdrop (org gradient / recoloured background photo + logo pattern)
+    lazy var stageView = RoleplayStageView()
     lazy var newContentContainerView = UIView()
-    lazy var newCoachingTitleLabel = UILabel()
+
+    // Call bar: AI avatar, name, persona line, language chip, timer, progress
+    lazy var callBarView = UIView()
+    lazy var callBarAvatarImageView = UIImageView()
+    lazy var callBarNameLabel = UILabel()
+    lazy var callBarSubtitleLabel = UILabel()
+    lazy var callBarLanguageChip = UILabel()
+    lazy var timerPillView = UIView()
+    lazy var timerIconView = UIImageView()
     lazy var newTimerLabel = UILabel()
+    lazy var timerProgressTrack = UIView()
+    lazy var timerProgressFill = UIView()
+    var timerProgressWidthConstraint: NSLayoutConstraint?
+
+    // Bottom dock holding the controls row, over a fade into the theme
+    lazy var dockView = UIView()
+    lazy var dockFadeView = GradientView()
     lazy var newMainStackView = UIStackView()
     lazy var newLocalVideoContainer = UIView()
     lazy var newRemoteVideoContainer = UIView()
@@ -48,6 +62,12 @@ class DailyCallViewController: UIViewController {
     var currentPipAiState: PipAiState = .listening
     lazy var newLocalParticipantLabel = UILabel()
     lazy var newRemoteParticipantLabel = UILabel()
+    // Name pills over the bottom of each tile (the labels sit inside them)
+    lazy var localNamePill = UIView()
+    lazy var remoteNamePill = UIView()
+    // Speaking / thinking ring drawn above each tile's picture
+    lazy var localTileRingView = UIView()
+    lazy var remoteTileRingView = UIView()
     lazy var newCameraButton = UIButton()
     lazy var newMicButton = UIButton()
     lazy var newEndRolePlayButton = UIButton()
@@ -65,9 +85,8 @@ class DailyCallViewController: UIViewController {
     lazy var controlsRow = UIStackView()
     lazy var newSettingsButton = UIButton()
 
-    // Aspect ratio constraints (updated on orientation change)
-    var localVideoAspectConstraint: NSLayoutConstraint?
-    var remoteVideoAspectConstraint: NSLayoutConstraint?
+    // Tiles are always 16:9; the stack's width cap changes with orientation
+    var tileStackMaxWidthConstraint: NSLayoutConstraint?
 
     // Audio-only mode avatar placeholders (shown instead of video)
     lazy var localAvatarView = UIView()
@@ -75,7 +94,7 @@ class DailyCallViewController: UIViewController {
 
     // MARK: - Device Detection
 
-    private var isIPad: Bool {
+    var isIPad: Bool {
         return UIDevice.current.userInterfaceIdiom == .pad
     }
 
@@ -213,6 +232,13 @@ class DailyCallViewController: UIViewController {
     // MARK: - Overlay
 
     var overlayView: UIView?
+    /// Set once the call UI has been asked to appear; the reveal then waits for
+    /// the AI's first video track (see `revealCallUIIfReady`). Never reset.
+    var callUIRevealRequested = false
+    /// Set once the reveal animation has started, so it runs exactly once.
+    var callUIRevealStarted = false
+    /// True once the AI participant's video track has been attached.
+    var remoteVideoReady = false
     var overlayGradientLayer: CAGradientLayer?
 
     // MARK: - Network Toast
@@ -237,6 +263,8 @@ class DailyCallViewController: UIViewController {
     // Pre-call UI references (created only when `showPreCall` is true).
     var preCallView: PreCallView?
     var preCallActive: Bool = false
+    // Re-runs the pre-call permission checks when the user comes back from Settings.
+    var preCallAppActiveObserver: NSObjectProtocol?
     // Drives the pre-call mic level meter. Daily's localAudioLevel observer only
     // emits once the call is connected, so before join() we tap the microphone
     // directly via AVAudioEngine. Torn down before join so the Daily SDK can
@@ -277,6 +305,8 @@ class DailyCallViewController: UIViewController {
 
     var systemBroadcastPickerView: UIView?
     var isScreenSharingActive: Bool = false
+    /// Bundle id of the app's ReplayKit broadcast upload extension.
+    var broadcastExtensionId: String = "com.quizprompt.app.ScreenBroadcast"
 
     // MARK: - Picture-in-Picture Properties
 
@@ -306,6 +336,9 @@ class DailyCallViewController: UIViewController {
         self.userProfileImageURL = userProfileImageURL
         self.coachProfileImageURL = coachProfileImageURL
         super.init(nibName: nil, bundle: nil)
+        // Presented over full screen, so claim the status bar style explicitly
+        // (light over the stage, dark over the light pre-call page).
+        self.modalPresentationCapturesStatusBarAppearance = true
 
         print("=== DailyCallViewController Init ===")
         print("  roomURL: \(urlString)")
@@ -360,7 +393,7 @@ class DailyCallViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(red: 0, green: 0, blue: 201.0/255.0, alpha: 1.0) // Brand color behind status bar
+        view.backgroundColor = CallStyle.theme.primaryShade
         self.modalPresentationStyle = .fullScreen
         self.isModalInPresentation = true
         self.callClient.delegate = self
@@ -369,6 +402,7 @@ class DailyCallViewController: UIViewController {
 
         // Hide the call UI until both participants join
         newContentContainerView.alpha = 0
+        dockFadeView.alpha = 0
 
         // When the pre-call screen is enabled, show it first (device selection +
         // mic check). It calls `proceedToJoin()` once the user taps "Join".
@@ -462,210 +496,226 @@ class DailyCallViewController: UIViewController {
     // MARK: - Waiting Overlay
 
     func setupWaitingOverlay() {
+        // Connecting screen, as the web roleplay-connecting sheet: the AI's photo
+        // and calling rings, name, persona line, an "AI Role Play" tag, a sweeping
+        // progress bar and rotating status text.
+        //
+        // The overlay is fully opaque (it draws its own themed stage). Several
+        // things make the call UI underneath visible before the AI is ready —
+        // PiP setup has to keep its source view on screen — so the overlay alone
+        // decides what the user sees until `revealCallUIIfReady` removes it.
+        guard overlayView == nil, !callUIRevealStarted else { return }
+
         let overlay = UIView()
         overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.backgroundColor = CallStyle.theme.primaryShade
+        overlay.accessibilityIdentifier = "waiting_overlay"
         self.view.addSubview(overlay)
         overlayView = overlay
+        overlayGradientLayer = nil
 
-        // Light background matching the page
-        let pageBg = UIColor(red: 0.96, green: 0.97, blue: 0.98, alpha: 1.0)
-        let textColor = UIColor(red: 34.0/255.0, green: 34.0/255.0, blue: 34.0/255.0, alpha: 1.0)
-        let brandColor = UIColor(red: 0, green: 0, blue: 201.0/255.0, alpha: 1.0)
+        let overlayStage = RoleplayStageView()
+        overlayStage.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(overlayStage)
+        NSLayoutConstraint.activate([
+            overlayStage.topAnchor.constraint(equalTo: overlay.topAnchor),
+            overlayStage.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
+            overlayStage.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
+            overlayStage.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
+        ])
 
-        overlay.backgroundColor = pageBg
-        overlay.accessibilityIdentifier = "waiting_overlay"
-        overlayGradientLayer = nil // no gradient needed
+        // Soft centre glow (web .rc-bg__glow) and a slightly deeper wash
+        let wash = GradientView()
+        wash.setColors([UIColor.black.withAlphaComponent(0.06), UIColor.black.withAlphaComponent(0.22)])
+        wash.translatesAutoresizingMaskIntoConstraints = false
+        overlay.addSubview(wash)
 
-        // Floating particles (subtle dots in brand color)
-        for i in 0..<12 {
-            let dot = UIView()
-            let size = CGFloat.random(in: 4...8)
-            dot.backgroundColor = brandColor.withAlphaComponent(CGFloat.random(in: 0.04...0.10))
-            dot.layer.cornerRadius = size / 2
-            dot.translatesAutoresizingMaskIntoConstraints = false
-            overlay.addSubview(dot)
-            NSLayoutConstraint.activate([
-                dot.widthAnchor.constraint(equalToConstant: size),
-                dot.heightAnchor.constraint(equalToConstant: size),
-                dot.centerXAnchor.constraint(equalTo: overlay.leadingAnchor, constant: CGFloat.random(in: 40...340)),
-                dot.centerYAnchor.constraint(equalTo: overlay.topAnchor, constant: CGFloat.random(in: 100...700)),
-            ])
-            let float = CABasicAnimation(keyPath: "position.y")
-            float.fromValue = dot.layer.position.y - 10
-            float.toValue = dot.layer.position.y + 10
-            float.duration = Double.random(in: 3...6)
-            float.autoreverses = true
-            float.repeatCount = .infinity
-            float.beginTime = CACurrentMediaTime() + Double(i) * 0.3
-            dot.layer.add(float, forKey: "float_\(i)")
-        }
+        let glow = CAGradientLayer()
+        glow.type = .radial
+        glow.colors = [UIColor.white.withAlphaComponent(0.16).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
+        glow.locations = [0, 0.6]
+        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        glow.endPoint = CGPoint(x: 1, y: 1)
+        let glowSize = min(view.bounds.width, view.bounds.height) * 1.2
+        glow.frame = CGRect(x: view.bounds.midX - glowSize / 2, y: view.bounds.midY - glowSize * 0.58,
+                            width: glowSize, height: glowSize)
+        overlay.layer.addSublayer(glow)
+        overlayGradientLayer = nil
 
-        // --- Centered content ---
         let contentStack = UIStackView()
         contentStack.axis = .vertical
         contentStack.spacing = 0
         contentStack.alignment = .center
+        contentStack.accessibilityIdentifier = "waiting_overlay_content"
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         overlay.addSubview(contentStack)
 
-        // Avatar with animated rings
-        let avatarSize: CGFloat = 88
-        let avatarContainer = UIView()
-        avatarContainer.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            avatarContainer.widthAnchor.constraint(equalToConstant: avatarSize + 40),
-            avatarContainer.heightAnchor.constraint(equalToConstant: avatarSize + 40),
-        ])
+        // The AI persona being called: photo in a white frame with two expanding rings
+        let compact = !isIPad
+        let callerSize: CGFloat = compact ? 112 : 132
+        let caller = UIView()
+        caller.translatesAutoresizingMaskIntoConstraints = false
 
-        // Outer pulse rings in brand color
-        var ringViews: [UIView] = []
-        for i in 0..<3 {
+        var rings: [UIView] = []
+        for _ in 0..<2 {
             let ring = UIView()
-            let ringSize = avatarSize + CGFloat(i + 1) * 14
-            ring.layer.cornerRadius = ringSize / 2
-            ring.layer.borderWidth = 1.5
-            ring.layer.borderColor = brandColor.withAlphaComponent(0.20 - Double(i) * 0.05).cgColor
-            ring.backgroundColor = .clear
+            ring.layer.cornerRadius = callerSize / 2
+            ring.layer.borderWidth = 2
+            ring.layer.borderColor = CallTheme.whiteAlpha(0.55).cgColor
             ring.translatesAutoresizingMaskIntoConstraints = false
-            avatarContainer.addSubview(ring)
-            ringViews.append(ring)
+            caller.addSubview(ring)
+            rings.append(ring)
             NSLayoutConstraint.activate([
-                ring.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
-                ring.centerYAnchor.constraint(equalTo: avatarContainer.centerYAnchor),
-                ring.widthAnchor.constraint(equalToConstant: ringSize),
-                ring.heightAnchor.constraint(equalToConstant: ringSize),
+                ring.topAnchor.constraint(equalTo: caller.topAnchor),
+                ring.leadingAnchor.constraint(equalTo: caller.leadingAnchor),
+                ring.trailingAnchor.constraint(equalTo: caller.trailingAnchor),
+                ring.bottomAnchor.constraint(equalTo: caller.bottomAnchor),
             ])
         }
 
-        // Avatar circle with brand gradient
-        let avatar = UIView()
-        avatar.layer.cornerRadius = avatarSize / 2
-        avatar.translatesAutoresizingMaskIntoConstraints = false
-        avatarContainer.addSubview(avatar)
+        let photoFrame = UIView()
+        photoFrame.backgroundColor = CallTheme.whiteAlpha(0.9)
+        photoFrame.layer.cornerRadius = callerSize / 2
+        photoFrame.layer.shadowColor = UIColor.black.cgColor
+        photoFrame.layer.shadowOffset = CGSize(width: 0, height: 16)
+        photoFrame.layer.shadowRadius = 22
+        photoFrame.layer.shadowOpacity = 0.45
+        photoFrame.translatesAutoresizingMaskIntoConstraints = false
+        caller.addSubview(photoFrame)
 
-        let avatarGradient = CAGradientLayer()
-        avatarGradient.colors = [
-            brandColor.cgColor,
-            UIColor(red: 0, green: 0, blue: 140.0/255.0, alpha: 1.0).cgColor,
-        ]
-        avatarGradient.startPoint = CGPoint(x: 0, y: 0)
-        avatarGradient.endPoint = CGPoint(x: 1, y: 1)
-        avatarGradient.cornerRadius = avatarSize / 2
-        avatarGradient.frame = CGRect(x: 0, y: 0, width: avatarSize, height: avatarSize)
-        avatar.layer.addSublayer(avatarGradient)
-
-        let aiIcon = UIImageView(image: UIImage(systemName: "waveform.circle.fill"))
-        aiIcon.tintColor = .white
-        aiIcon.contentMode = .scaleAspectFit
-        aiIcon.translatesAutoresizingMaskIntoConstraints = false
-        avatar.addSubview(aiIcon)
+        let photo = UIImageView(image: callInitialsImage(for: coachName.isEmpty ? "AI" : coachName, size: callerSize))
+        photo.contentMode = .scaleAspectFill
+        photo.clipsToBounds = true
+        photo.layer.cornerRadius = (callerSize - 8) / 2
+        photo.translatesAutoresizingMaskIntoConstraints = false
+        photoFrame.addSubview(photo)
+        CallImageLoader.shared.load(coachProfileImageURL) { [weak photo] image in
+            if let image = image { photo?.image = image }
+        }
 
         NSLayoutConstraint.activate([
-            avatar.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
-            avatar.centerYAnchor.constraint(equalTo: avatarContainer.centerYAnchor),
-            avatar.widthAnchor.constraint(equalToConstant: avatarSize),
-            avatar.heightAnchor.constraint(equalToConstant: avatarSize),
-            aiIcon.centerXAnchor.constraint(equalTo: avatar.centerXAnchor),
-            aiIcon.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
-            aiIcon.widthAnchor.constraint(equalToConstant: 40),
-            aiIcon.heightAnchor.constraint(equalToConstant: 40),
+            caller.widthAnchor.constraint(equalToConstant: callerSize),
+            caller.heightAnchor.constraint(equalToConstant: callerSize),
+            photoFrame.topAnchor.constraint(equalTo: caller.topAnchor),
+            photoFrame.leadingAnchor.constraint(equalTo: caller.leadingAnchor),
+            photoFrame.trailingAnchor.constraint(equalTo: caller.trailingAnchor),
+            photoFrame.bottomAnchor.constraint(equalTo: caller.bottomAnchor),
+            photo.topAnchor.constraint(equalTo: photoFrame.topAnchor, constant: 4),
+            photo.leadingAnchor.constraint(equalTo: photoFrame.leadingAnchor, constant: 4),
+            photo.trailingAnchor.constraint(equalTo: photoFrame.trailingAnchor, constant: -4),
+            photo.bottomAnchor.constraint(equalTo: photoFrame.bottomAnchor, constant: -4),
         ])
+        contentStack.addArrangedSubview(caller)
+        contentStack.setCustomSpacing(compact ? 22 : 26, after: caller)
 
-        contentStack.addArrangedSubview(avatarContainer)
-        contentStack.setCustomSpacing(28, after: avatarContainer)
+        let nameLabel = UILabel()
+        nameLabel.text = coachName
+        nameLabel.font = UIFont.systemFont(ofSize: compact ? 22 : 26, weight: .heavy)
+        nameLabel.textColor = .white
+        nameLabel.textAlignment = .center
+        nameLabel.numberOfLines = 2
+        nameLabel.isHidden = coachName.isEmpty
+        contentStack.addArrangedSubview(nameLabel)
+        contentStack.setCustomSpacing(6, after: nameLabel)
 
-        // Title
+        let aboutLabel = UILabel()
+        aboutLabel.text = CallStyle.branding.aiSubtitle
+        aboutLabel.font = UIFont.systemFont(ofSize: 14, weight: .regular)
+        aboutLabel.textColor = CallTheme.whiteAlpha(0.85)
+        aboutLabel.textAlignment = .center
+        aboutLabel.numberOfLines = 3
+        aboutLabel.isHidden = CallStyle.branding.aiSubtitle == nil
+        contentStack.addArrangedSubview(aboutLabel)
+        contentStack.setCustomSpacing(10, after: aboutLabel)
+
+        let tagLabel = UILabel()
+        tagLabel.text = "   \(L10n("AI Role Play"))   "
+        tagLabel.font = UIFont.systemFont(ofSize: 12, weight: .bold)
+        tagLabel.textColor = .white
+        tagLabel.backgroundColor = CallTheme.whiteAlpha(0.14)
+        tagLabel.layer.cornerRadius = 12
+        tagLabel.layer.borderWidth = 1
+        tagLabel.layer.borderColor = CallTheme.whiteAlpha(0.24).cgColor
+        tagLabel.clipsToBounds = true
+        tagLabel.translatesAutoresizingMaskIntoConstraints = false
+        tagLabel.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        contentStack.addArrangedSubview(tagLabel)
+        contentStack.setCustomSpacing(8, after: tagLabel)
+
         let titleLabel = UILabel()
         titleLabel.text = coachingTitle
+        titleLabel.font = UIFont.systemFont(ofSize: 14, weight: .regular)
+        titleLabel.textColor = CallTheme.whiteAlpha(0.82)
         titleLabel.textAlignment = .center
-        titleLabel.font = UIFont.systemFont(ofSize: 20, weight: .bold)
-        titleLabel.textColor = textColor
         titleLabel.numberOfLines = 2
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(titleLabel)
-        contentStack.setCustomSpacing(16, after: titleLabel)
+        contentStack.setCustomSpacing(30, after: titleLabel)
 
-        // Connecting status with animated waveform
-        let statusRow = UIStackView()
-        statusRow.axis = .horizontal
-        statusRow.spacing = 8
-        statusRow.alignment = .center
-        statusRow.translatesAutoresizingMaskIntoConstraints = false
+        // Indeterminate progress: a light segment sweeping across a thin track
+        let progressWidth: CGFloat = min(260, view.bounds.width * 0.7)
+        let progressTrack = UIView()
+        progressTrack.backgroundColor = CallTheme.whiteAlpha(0.18)
+        progressTrack.layer.cornerRadius = 2
+        progressTrack.clipsToBounds = true
+        progressTrack.translatesAutoresizingMaskIntoConstraints = false
+        let sweep = CALayer()
+        sweep.backgroundColor = UIColor.white.cgColor
+        sweep.cornerRadius = 2
+        sweep.frame = CGRect(x: -progressWidth * 0.38, y: 0, width: progressWidth * 0.38, height: 4)
+        progressTrack.layer.addSublayer(sweep)
+        NSLayoutConstraint.activate([
+            progressTrack.widthAnchor.constraint(equalToConstant: progressWidth),
+            progressTrack.heightAnchor.constraint(equalToConstant: 4),
+        ])
+        contentStack.addArrangedSubview(progressTrack)
+        contentStack.setCustomSpacing(14, after: progressTrack)
 
-        let waveStack = UIStackView()
-        waveStack.axis = .horizontal
-        waveStack.spacing = 3
-        waveStack.alignment = .center
-        waveStack.translatesAutoresizingMaskIntoConstraints = false
-
-        let barHeights: [CGFloat] = [6, 12, 8, 14]
-        var waveBars: [UIView] = []
-
-        for i in 0..<4 {
-            let bar = UIView()
-            bar.backgroundColor = brandColor.withAlphaComponent(0.6)
-            bar.layer.cornerRadius = 1.5
-            bar.translatesAutoresizingMaskIntoConstraints = false
-            waveStack.addArrangedSubview(bar)
-            waveBars.append(bar)
-
-            NSLayoutConstraint.activate([
-                bar.widthAnchor.constraint(equalToConstant: 3),
-                bar.heightAnchor.constraint(equalToConstant: barHeights[i]),
-            ])
-        }
-
-        statusRow.addArrangedSubview(waveStack)
-
+        // Rotating status line, as the web sheet
         let statusLabel = UILabel()
-        statusLabel.text = isTestMode ? "Setting up your session" : "Connecting to \(coachName)"
         statusLabel.font = UIFont.systemFont(ofSize: 15, weight: .medium)
-        statusLabel.textColor = textColor.withAlphaComponent(0.55)
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusRow.addArrangedSubview(statusLabel)
+        statusLabel.textColor = CallTheme.whiteAlpha(0.9)
+        statusLabel.textAlignment = .center
+        statusLabel.numberOfLines = 2
+        contentStack.addArrangedSubview(statusLabel)
 
-        contentStack.addArrangedSubview(statusRow)
-        contentStack.setCustomSpacing(24, after: statusRow)
-
-        // Cycling tips
-        let tipLabel = UILabel()
-        tipLabel.textAlignment = .center
-        tipLabel.font = UIFont.systemFont(ofSize: 13, weight: .regular)
-        tipLabel.textColor = textColor.withAlphaComponent(0.35)
-        tipLabel.numberOfLines = 2
-        tipLabel.translatesAutoresizingMaskIntoConstraints = false
-        contentStack.addArrangedSubview(tipLabel)
-
-        let tips = [
-            "Speak clearly for the best experience",
-            "You can mute/unmute during the session",
-            "The session will be recorded for review",
-            "Stay focused on the objectives",
+        let statusKeys = [
+            "Starting AI...",
+            "Preparing Scenario...",
+            "Configuring AI Model...",
+            "Configuring AI Avatar...",
+            "Loading simulation data...",
+            "Processing data...",
+            "Finalizing presentation layer...",
+            "Almost there...",
         ]
-        var tipIndex = 0
-        tipLabel.text = tips[0]
-        Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { [weak tipLabel, weak self] timer in
-            guard let tipLabel = tipLabel, self?.overlayView != nil else { timer.invalidate(); return }
-            tipIndex = (tipIndex + 1) % tips.count
-            UIView.transition(with: tipLabel, duration: 0.5, options: .transitionCrossDissolve) {
-                tipLabel.text = tips[tipIndex]
+        var statusIndex = 0
+        statusLabel.text = L10n(statusKeys[0])
+        Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak statusLabel, weak self] timer in
+            guard let statusLabel = statusLabel, self?.overlayView != nil else { timer.invalidate(); return }
+            // Stays on the last message once reached
+            guard statusIndex < statusKeys.count - 1 else { return }
+            statusIndex += 1
+            UIView.transition(with: statusLabel, duration: 0.4, options: .transitionCrossDissolve) {
+                statusLabel.text = L10n(statusKeys[statusIndex])
             }
         }
 
-        // Constraints
         NSLayoutConstraint.activate([
             overlay.topAnchor.constraint(equalTo: view.topAnchor),
             overlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             overlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             overlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            contentStack.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
-            contentStack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor, constant: -20),
-            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: overlay.leadingAnchor, constant: 32),
-            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: overlay.trailingAnchor, constant: -32),
+            wash.topAnchor.constraint(equalTo: overlay.topAnchor),
+            wash.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
+            wash.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
+            wash.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
 
-            titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
-            tipLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 260),
+            contentStack.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            contentStack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+            contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: overlay.leadingAnchor, constant: 24),
+            contentStack.trailingAnchor.constraint(lessThanOrEqualTo: overlay.trailingAnchor, constant: -24),
+            contentStack.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
         ])
 
         if isTestMode {
@@ -673,56 +723,54 @@ class DailyCallViewController: UIViewController {
             overlay.addGestureRecognizer(tapGesture)
         }
 
-        // Entrance animation — add CA animations in completion so they aren't
-        // stripped while contentStack.alpha == 0
+        // Entrance animation; CA animations are added in the completion so they
+        // aren't stripped while contentStack.alpha == 0
         contentStack.alpha = 0
-        contentStack.transform = CGAffineTransform(translationX: 0, y: 40)
-        UIView.animate(withDuration: 0.7, delay: 0.2, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.3, animations: {
+        contentStack.transform = CGAffineTransform(translationX: 0, y: 30)
+        UIView.animate(withDuration: 0.6, delay: 0.1, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.3, animations: {
             contentStack.alpha = 1
             contentStack.transform = .identity
         }) { _ in
-            // Ring pulse animations
-            for (i, ring) in ringViews.enumerated() {
-                let pulse = CABasicAnimation(keyPath: "transform.scale")
-                pulse.fromValue = 0.95
-                pulse.toValue = 1.08
-                pulse.duration = 2.0 + Double(i) * 0.4
-                pulse.autoreverses = true
-                pulse.repeatCount = .infinity
-                pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                ring.layer.add(pulse, forKey: "ring_pulse")
+            // rc-ring: scale 1 → 1.75 while fading out, the second ring 1.2s later
+            for (index, ring) in rings.enumerated() {
+                let scale = CABasicAnimation(keyPath: "transform.scale")
+                scale.fromValue = 1
+                scale.toValue = 1.75
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 0.9
+                fade.toValue = 0
+                let group = CAAnimationGroup()
+                group.animations = [scale, fade]
+                group.duration = 2.4
+                group.repeatCount = .infinity
+                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.6, 0.35, 1)
+                group.beginTime = CACurrentMediaTime() + Double(index) * 1.2
+                group.fillMode = .backwards
+                ring.layer.add(group, forKey: "calling_ring")
             }
 
-            // Avatar breathing animation
-            let breathe = CABasicAnimation(keyPath: "transform.scale")
-            breathe.fromValue = 1.0
-            breathe.toValue = 1.06
-            breathe.duration = 2.5
-            breathe.autoreverses = true
-            breathe.repeatCount = .infinity
-            breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            avatar.layer.add(breathe, forKey: "breathe")
-
-            // Waveform bar animations using CAKeyframeAnimation
-            let barScales: [(min: CGFloat, max: CGFloat)] = [
-                (0.33, 1.0), (0.33, 1.0), (0.375, 1.0), (0.36, 1.0)
-            ]
-            for (i, bar) in waveBars.enumerated() {
-                let anim = CAKeyframeAnimation(keyPath: "transform.scale.y")
-                anim.values = [barScales[i].max, barScales[i].min, barScales[i].max]
-                anim.keyTimes = [0, 0.5, 1.0]
-                anim.duration = 0.7
-                anim.repeatCount = .infinity
-                anim.beginTime = CACurrentMediaTime() + Double(i) * 0.15
-                anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                bar.layer.add(anim, forKey: "wave_\(i)")
-            }
+            // rc-sweep: the segment slides from off-left to off-right
+            let slide = CABasicAnimation(keyPath: "position.x")
+            slide.fromValue = -progressWidth * 0.19
+            slide.toValue = progressWidth + progressWidth * 0.19
+            slide.duration = 1.6
+            slide.repeatCount = .infinity
+            slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            sweep.add(slide, forKey: "sweep")
         }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         overlayGradientLayer?.frame = view.bounds
+
+        // Keep the speaking/thinking ring's inner white line on the tile's edge
+        for ring in [localTileRingView, remoteTileRingView] {
+            if let inner = ring.layer.sublayers?.first(where: { $0.name == "ring_inner" }) as? CAShapeLayer {
+                inner.path = UIBezierPath(roundedRect: ring.bounds.insetBy(dx: 4, dy: 4),
+                                          cornerRadius: max(0, ring.layer.cornerRadius - 4)).cgPath
+            }
+        }
 
         // Keep avatar images circular after Auto Layout resizes them (tag 9001)
         if isAudioModeOnly {
@@ -734,36 +782,89 @@ class DailyCallViewController: UIViewController {
         }
     }
 
+    /// Asks for the call UI to appear (participant joined / recording started /
+    /// test mode). Safe to call any number of times from any callback: the
+    /// reveal happens once, when the AI's video is ready (immediately in
+    /// audio-only mode), or after a 6s fallback so the call can never stay
+    /// hidden behind the connecting screen.
     func removeOverlayView() {
-        guard let overlay = self.overlayView else { return }
+        guard !callUIRevealRequested else {
+            revealCallUIIfReady()
+            return
+        }
+        callUIRevealRequested = true
+        revealCallUIIfReady()
 
-        // Step 1: Scale down and fade the content
-        UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0.3, animations: {
-            for subview in overlay.subviews {
-                subview.alpha = 0
-                subview.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+            self?.revealCallUI()
+        }
+    }
+
+    /// Reveals the call once it has been requested and there is something to
+    /// show. Called again when the AI's video track arrives.
+    func revealCallUIIfReady() {
+        guard callUIRevealRequested else { return }
+        if isAudioModeOnly || remoteVideoReady {
+            // One frame's grace so the first video frame is drawn before the fade.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.revealCallUI()
             }
+        }
+    }
+
+    /// The one place the connecting screen leaves and the call UI appears.
+    private func revealCallUI() {
+        guard !callUIRevealStarted else { return }
+        callUIRevealStarted = true
+
+        // Lay the call UI out and keep it hidden under the (opaque) overlay
+        // until the cross-fade, whatever else touched its alpha meanwhile.
+        newContentContainerView.alpha = 0
+        dockFadeView.alpha = 0
+        currentTime = 0
+        updateNewTimer(currentTime: currentTime, maxTime: maxTime)
+        view.layoutIfNeeded()
+
+        guard let overlay = overlayView else {
+            newContentContainerView.alpha = 1
+            dockFadeView.alpha = 1
+            startTimerIfNeeded()
+            return
+        }
+        view.bringSubviewToFront(overlay)
+        let content = overlay.subviews.first { $0.accessibilityIdentifier == "waiting_overlay_content" }
+
+        // Step 1: the connecting content fades away (the stage stays put, and the
+        // call's stage underneath looks the same, so the background never jumps)
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseIn], animations: {
+            content?.alpha = 0
+            content?.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
         }) { [weak self] _ in
             guard let self = self else { return }
 
-            // Step 2: Fade out gradient + reveal call UI with spring
-            self.newContentContainerView.transform = CGAffineTransform(scaleX: 0.95, y: 0.95)
-            UIView.animate(withDuration: 0.5, delay: 0.05, usingSpringWithDamping: 0.85, initialSpringVelocity: 0.5, animations: {
+            // Step 2: cross-fade to the call UI
+            self.newContentContainerView.alpha = 1
+            self.dockFadeView.alpha = 1
+            self.newContentContainerView.transform = CGAffineTransform(scaleX: 0.97, y: 0.97)
+            UIView.animate(withDuration: 0.45, delay: 0, options: [.curveEaseOut], animations: {
                 overlay.alpha = 0
-                self.newContentContainerView.alpha = 1
                 self.newContentContainerView.transform = .identity
             }) { _ in
                 overlay.removeFromSuperview()
-                self.overlayView = nil
-                self.overlayGradientLayer = nil
-
-                // Start timer only after overlay is fully dismissed
-                if self.timer == nil {
-                    self.currentTime = 1
-                    self.startTimer()
+                if self.overlayView === overlay {
+                    self.overlayView = nil
                 }
+                self.overlayGradientLayer = nil
+                self.startTimerIfNeeded()
             }
         }
+    }
+
+    private func startTimerIfNeeded() {
+        guard timer == nil, !isEnding else { return }
+        currentTime = 0
+        updateNewTimer(currentTime: currentTime, maxTime: maxTime)
+        startTimer()
     }
 
     // MARK: - Call Lifecycle
@@ -821,8 +922,8 @@ class DailyCallViewController: UIViewController {
             if prev == .joined && state != .joined {
                 self.showNetworkToast(
                     icon: "wifi.exclamationmark",
-                    title: "Connection Lost",
-                    message: "Your network connection has been interrupted.",
+                    title: L10n("Connection Lost"),
+                    message: L10n("Your network connection has been interrupted."),
                     color: UIColor.systemRed,
                     persistent: true
                 )
@@ -835,8 +936,8 @@ class DailyCallViewController: UIViewController {
                 self.dismissNetworkToast(animated: true)
                 self.showNetworkToast(
                     icon: "wifi",
-                    title: "Connection Restored",
-                    message: "Your network connection has been restored.",
+                    title: L10n("Connection Restored"),
+                    message: L10n("Your network connection has been restored."),
                     color: UIColor.systemGreen,
                     persistent: false
                 )
@@ -869,16 +970,16 @@ class DailyCallViewController: UIViewController {
             case "very-low":
                 self.showNetworkToast(
                     icon: "wifi.exclamationmark",
-                    title: "Very Poor Connection",
-                    message: "Your network is unstable. Audio and video may be affected.",
+                    title: L10n("Very Poor Connection"),
+                    message: L10n("Your network is unstable. Audio and video may be affected."),
                     color: UIColor.systemRed,
                     persistent: true
                 )
             case "low":
                 self.showNetworkToast(
                     icon: "wifi.slash",
-                    title: "Poor Connection",
-                    message: "Network quality is low. You may experience delays.",
+                    title: L10n("Poor Connection"),
+                    message: L10n("Network quality is low. You may experience delays."),
                     color: UIColor.systemOrange,
                     persistent: false
                 )
@@ -886,8 +987,8 @@ class DailyCallViewController: UIViewController {
                 if prev == "low" || prev == "very-low" {
                     self.showNetworkToast(
                         icon: "wifi",
-                        title: "Connection Restored",
-                        message: "Your network has improved.",
+                        title: L10n("Connection Restored"),
+                        message: L10n("Your network has improved."),
                         color: UIColor.systemGreen,
                         persistent: false
                     )
@@ -925,16 +1026,16 @@ class DailyCallViewController: UIViewController {
             case "very-low":
                 showNetworkToast(
                     icon: "wifi.exclamationmark",
-                    title: "Very Poor Connection",
-                    message: "Your network is unstable. Audio may be affected.",
+                    title: L10n("Very Poor Connection"),
+                    message: L10n("Your network is unstable. Audio may be affected."),
                     color: UIColor.systemRed,
                     persistent: true
                 )
             case "low":
                 showNetworkToast(
                     icon: "wifi.slash",
-                    title: "Poor Connection",
-                    message: "Network quality is low. You may experience delays.",
+                    title: L10n("Poor Connection"),
+                    message: L10n("Network quality is low. You may experience delays."),
                     color: UIColor.systemOrange,
                     persistent: false
                 )
@@ -942,8 +1043,8 @@ class DailyCallViewController: UIViewController {
                 if prev == "low" || prev == "very-low" {
                     showNetworkToast(
                         icon: "wifi",
-                        title: "Connection Restored",
-                        message: "Your network has improved.",
+                        title: L10n("Connection Restored"),
+                        message: L10n("Your network has improved."),
                         color: UIColor.systemGreen,
                         persistent: false
                     )
@@ -1331,7 +1432,7 @@ class DailyCallViewController: UIViewController {
         let message = "\(self.roomURLString)?t=\(self.token)"
         UIPasteboard.general.string = message
 
-        let alert = UIAlertController(title: "Copied!", message: "Meeting link has been copied to clipboard.", preferredStyle: .alert)
+        let alert = UIAlertController(title: L10n("Copied!"), message: L10n("Meeting link has been copied to clipboard."), preferredStyle: .alert)
         self.present(alert, animated: true, completion: nil)
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -1350,7 +1451,7 @@ class DailyCallViewController: UIViewController {
 
             let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
             alert.view.tintColor = self.appTextColor
-            alert.addAction(UIAlertAction(title: "OK", style: .default, handler: nil))
+            alert.addAction(UIAlertAction(title: L10n("OK"), style: .default, handler: nil))
 
             if let alertView = alert.view {
                 alertView.layer.cornerRadius = 16
@@ -1367,8 +1468,8 @@ class DailyCallViewController: UIViewController {
 
     private func showTimeWarningAlert() {
         let alert = UIAlertController(
-            title: "Time Warning",
-            message: "Your session will end in 1 minute.",
+            title: L10n("Time Warning"),
+            message: L10n("Your session will end in 1 minute."),
             preferredStyle: .alert
         )
 
@@ -1382,7 +1483,7 @@ class DailyCallViewController: UIViewController {
             alertView.layer.shadowOpacity = 0.1
         }
 
-        let okAction = UIAlertAction(title: "OK", style: .default)
+        let okAction = UIAlertAction(title: L10n("OK"), style: .default)
         alert.addAction(okAction)
 
         self.present(alert, animated: true)

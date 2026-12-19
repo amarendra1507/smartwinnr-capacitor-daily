@@ -73,12 +73,12 @@ final class DocumentShareHtmlView: UIView, WKNavigationDelegate, WKUIDelegate {
         self.webView = web
 
         spinner.translatesAutoresizingMaskIntoConstraints = false
-        spinner.color = .gray
+        spinner.color = CallStyle.theme.primary
         spinner.hidesWhenStopped = true
         addSubview(spinner)
 
         errorLabel.translatesAutoresizingMaskIntoConstraints = false
-        errorLabel.textColor = .darkGray
+        errorLabel.textColor = CallTheme.textDark
         errorLabel.font = UIFont.systemFont(ofSize: 14, weight: .medium)
         errorLabel.textAlignment = .center
         errorLabel.numberOfLines = 0
@@ -224,7 +224,14 @@ final class DocumentShareHtmlView: UIView, WKNavigationDelegate, WKUIDelegate {
 
     private func showError(_ message: String) {
         spinner.stopAnimating()
-        errorLabel.text = message
+        // Translated headline over the raw detail; the raw message is still
+        // what goes to `onLoadError`.
+        errorLabel.attributedText = DocumentShareErrorText.make(
+            title: L10n("We couldn\u{2019}t load this content"),
+            detail: message,
+            titleColor: CallTheme.textDark,
+            detailColor: CallTheme.textMuted
+        )
         errorLabel.isHidden = false
         onLoadError?(message)
     }

@@ -13,14 +13,33 @@ class CallSettingsViewController: UIViewController {
     private var lastNetworkQuality: String
     private let isAudioModeOnly: Bool
 
-    private let textColor = UIColor(red: 34.0/255.0, green: 34.0/255.0, blue: 34.0/255.0, alpha: 1.0)
-    private let brandColor = UIColor(red: 0, green: 0, blue: 201.0/255.0, alpha: 1.0)
-    private let pageBg = UIColor(red: 0.96, green: 0.97, blue: 0.98, alpha: 1.0)
+    /// Colours for a status badge, matching the web precall chips: green when
+    /// good, amber (with dark text) when poor, red when very poor.
+    private enum StatusTone {
+        case good, warning, bad, neutral
+
+        var fill: UIColor {
+            switch self {
+            case .good: return CallTheme.speaking
+            case .warning: return CallTheme.thinking
+            case .bad: return CallTheme.danger
+            case .neutral: return CallTheme.textMuted.withAlphaComponent(0.15)
+            }
+        }
+
+        var text: UIColor {
+            switch self {
+            case .good, .bad: return .white
+            case .warning: return CallTheme.textDark
+            case .neutral: return CallTheme.textMuted
+            }
+        }
+    }
 
     private var connectivityLabel: UILabel?
-    private var connectivityDot: UIView?
+    private var connectivityBadge: UIView?
     private var qualityLabel: UILabel?
-    private var qualityDot: UIView?
+    private var qualityBadge: UIView?
     private var lastCheckedLabel: UILabel?
     private var refreshButton: UIButton?
     private var networkCheckTime: Date = Date()
@@ -44,7 +63,7 @@ class CallSettingsViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = pageBg
+        view.backgroundColor = CallTheme.pageBackground
         setupUI()
         refreshNetworkStats()
     }
@@ -58,23 +77,29 @@ class CallSettingsViewController: UIViewController {
     // MARK: - UI Setup
 
     private func setupUI() {
-        // Header
+        let theme = CallStyle.theme
+
+        // Header: the web precall modal's md toolbar, i.e. the primary colour with
+        // contrast text and a close button on the right.
         let headerView = UIView()
-        headerView.backgroundColor = brandColor
+        headerView.backgroundColor = theme.primary
         headerView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerView)
 
         let titleLabel = UILabel()
-        titleLabel.text = "Call Settings"
-        titleLabel.font = UIFont.systemFont(ofSize: 18, weight: .bold)
-        titleLabel.textColor = .white
+        titleLabel.text = L10n("Call Settings")
+        titleLabel.font = UIFont.systemFont(ofSize: 18, weight: .semibold)
+        titleLabel.textColor = theme.primaryContrast
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         headerView.addSubview(titleLabel)
 
-        let closeButton = UIButton()
-        let closeConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold)
+        let closeButton = UIButton(type: .system)
+        let closeConfig = UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
         closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: closeConfig), for: .normal)
-        closeButton.tintColor = .white
+        closeButton.tintColor = theme.primaryContrast
+        closeButton.backgroundColor = theme.primaryContrast.withAlphaComponent(0.15)
+        closeButton.layer.cornerRadius = 16
+        closeButton.accessibilityLabel = L10n("Close")
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         closeButton.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         headerView.addSubview(closeButton)
@@ -83,15 +108,16 @@ class CallSettingsViewController: UIViewController {
             headerView.topAnchor.constraint(equalTo: view.topAnchor),
             headerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             headerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            headerView.heightAnchor.constraint(equalToConstant: 52),
+            headerView.heightAnchor.constraint(equalToConstant: 56),
 
             titleLabel.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 20),
             titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: -12),
 
-            closeButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -16),
+            closeButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -14),
             closeButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 36),
-            closeButton.heightAnchor.constraint(equalToConstant: 36),
+            closeButton.widthAnchor.constraint(equalToConstant: 32),
+            closeButton.heightAnchor.constraint(equalToConstant: 32),
         ])
 
         // Scroll content
@@ -116,214 +142,268 @@ class CallSettingsViewController: UIViewController {
             contentView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
         ])
 
-        // NETWORK card
-        let networkCard = createCard()
-        contentView.addSubview(networkCard)
-
-        let networkHeader = createSectionHeader(icon: "globe", title: "NETWORK")
-        networkCard.addSubview(networkHeader)
-
-        // Refresh button
-        let refresh = UIButton()
-        let refreshConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        // NETWORK card, with the refresh button in its header strip
+        let refresh = UIButton(type: .system)
+        let refreshConfig = UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
         refresh.setImage(UIImage(systemName: "arrow.clockwise", withConfiguration: refreshConfig), for: .normal)
-        refresh.tintColor = brandColor
+        refresh.tintColor = theme.primary
+        refresh.accessibilityLabel = L10n("Refresh")
         refresh.translatesAutoresizingMaskIntoConstraints = false
         refresh.addTarget(self, action: #selector(refreshTapped), for: .touchUpInside)
-        networkCard.addSubview(refresh)
+        NSLayoutConstraint.activate([
+            refresh.widthAnchor.constraint(equalToConstant: 28),
+            refresh.heightAnchor.constraint(equalToConstant: 28),
+        ])
         self.refreshButton = refresh
 
-        // Connectivity pill
-        let connectivityPill = createStatPill(label: "Connectivity", value: "Connected", color: .systemGreen)
-        self.connectivityLabel = connectivityPill.viewWithTag(1001) as? UILabel
-        self.connectivityDot = connectivityPill.viewWithTag(1002)
+        let network = createSectionCard(icon: "globe", title: L10n("Network"), accessory: refresh)
+        let networkCard = network.card
+        let networkBody = network.body
+        contentView.addSubview(networkCard)
 
-        // Quality pill
-        let qualityPill = createStatPill(label: "Quality", value: qualityText(lastNetworkQuality), color: qualityColor(lastNetworkQuality))
-        self.qualityLabel = qualityPill.viewWithTag(1001) as? UILabel
-        self.qualityDot = qualityPill.viewWithTag(1002)
+        // Connectivity chip
+        let connectivityChip = createStatChip(label: L10n("Connectivity"))
+        self.connectivityLabel = connectivityChip.valueLabel
+        self.connectivityBadge = connectivityChip.badge
+        applyStatus(text: L10n("Connected"), tone: .good, label: connectivityLabel, badge: connectivityBadge)
 
-        // Pill row
-        let pillRow = UIStackView(arrangedSubviews: [connectivityPill, qualityPill])
+        // Quality chip
+        let qualityChip = createStatChip(label: L10n("Quality"))
+        self.qualityLabel = qualityChip.valueLabel
+        self.qualityBadge = qualityChip.badge
+        applyStatus(text: qualityText(lastNetworkQuality), tone: qualityTone(lastNetworkQuality), label: qualityLabel, badge: qualityBadge)
+
+        // Chip row
+        let pillRow = UIStackView(arrangedSubviews: [connectivityChip.view, qualityChip.view])
         pillRow.axis = .horizontal
         pillRow.spacing = 10
         pillRow.distribution = .fillEqually
         pillRow.translatesAutoresizingMaskIntoConstraints = false
-        networkCard.addSubview(pillRow)
+        networkBody.addSubview(pillRow)
 
         // Last checked label
         let checkedLabel = UILabel()
         checkedLabel.font = UIFont.systemFont(ofSize: 12, weight: .regular)
-        checkedLabel.textColor = textColor.withAlphaComponent(0.4)
+        checkedLabel.textColor = CallTheme.textMuted
         checkedLabel.textAlignment = .right
+        checkedLabel.adjustsFontSizeToFitWidth = true
+        checkedLabel.minimumScaleFactor = 0.8
         checkedLabel.translatesAutoresizingMaskIntoConstraints = false
-        networkCard.addSubview(checkedLabel)
+        networkBody.addSubview(checkedLabel)
         self.lastCheckedLabel = checkedLabel
 
         NSLayoutConstraint.activate([
-            networkHeader.topAnchor.constraint(equalTo: networkCard.topAnchor, constant: 16),
-            networkHeader.leadingAnchor.constraint(equalTo: networkCard.leadingAnchor, constant: 16),
-
-            refresh.centerYAnchor.constraint(equalTo: networkHeader.centerYAnchor),
-            refresh.trailingAnchor.constraint(equalTo: networkCard.trailingAnchor, constant: -16),
-            refresh.widthAnchor.constraint(equalToConstant: 32),
-            refresh.heightAnchor.constraint(equalToConstant: 32),
-
-            pillRow.topAnchor.constraint(equalTo: networkHeader.bottomAnchor, constant: 14),
-            pillRow.leadingAnchor.constraint(equalTo: networkCard.leadingAnchor, constant: 16),
-            pillRow.trailingAnchor.constraint(equalTo: networkCard.trailingAnchor, constant: -16),
+            pillRow.topAnchor.constraint(equalTo: networkBody.topAnchor, constant: 12),
+            pillRow.leadingAnchor.constraint(equalTo: networkBody.leadingAnchor, constant: 12),
+            pillRow.trailingAnchor.constraint(equalTo: networkBody.trailingAnchor, constant: -12),
 
             checkedLabel.topAnchor.constraint(equalTo: pillRow.bottomAnchor, constant: 10),
-            checkedLabel.trailingAnchor.constraint(equalTo: networkCard.trailingAnchor, constant: -16),
-            checkedLabel.bottomAnchor.constraint(equalTo: networkCard.bottomAnchor, constant: -14),
+            checkedLabel.leadingAnchor.constraint(greaterThanOrEqualTo: networkBody.leadingAnchor, constant: 12),
+            checkedLabel.trailingAnchor.constraint(equalTo: networkBody.trailingAnchor, constant: -12),
+            checkedLabel.bottomAnchor.constraint(equalTo: networkBody.bottomAnchor, constant: -12),
         ])
 
         // DEVICES card
-        let devicesCard = createCard()
+        let devices = createSectionCard(icon: "desktopcomputer", title: L10n("Devices"))
+        let devicesCard = devices.card
+        let devicesBody = devices.body
         contentView.addSubview(devicesCard)
-
-        let devicesHeader = createSectionHeader(icon: "desktopcomputer", title: "DEVICES")
-        devicesCard.addSubview(devicesHeader)
 
         // Microphone row
         let micRow = createDeviceRow(
             icon: "mic.fill",
             text: getMicrophoneName()
         )
-        devicesCard.addSubview(micRow)
+        devicesBody.addSubview(micRow)
 
         // Camera row (only in video mode)
         let cameraRow = createDeviceRow(
             icon: "video.fill",
-            text: isAudioModeOnly ? "Disabled (Audio Only)" : getCameraName()
+            text: isAudioModeOnly ? L10n("Disabled (Audio Only)") : getCameraName()
         )
-        devicesCard.addSubview(cameraRow)
+        devicesBody.addSubview(cameraRow)
 
         // Separator
         let separator = UIView()
-        separator.backgroundColor = UIColor.systemGray5
+        separator.backgroundColor = theme.primary.withAlphaComponent(0.1)
         separator.translatesAutoresizingMaskIntoConstraints = false
-        devicesCard.addSubview(separator)
+        devicesBody.addSubview(separator)
 
         NSLayoutConstraint.activate([
-            devicesHeader.topAnchor.constraint(equalTo: devicesCard.topAnchor, constant: 16),
-            devicesHeader.leadingAnchor.constraint(equalTo: devicesCard.leadingAnchor, constant: 16),
-
-            micRow.topAnchor.constraint(equalTo: devicesHeader.bottomAnchor, constant: 12),
-            micRow.leadingAnchor.constraint(equalTo: devicesCard.leadingAnchor, constant: 16),
-            micRow.trailingAnchor.constraint(equalTo: devicesCard.trailingAnchor, constant: -16),
+            micRow.topAnchor.constraint(equalTo: devicesBody.topAnchor, constant: 12),
+            micRow.leadingAnchor.constraint(equalTo: devicesBody.leadingAnchor, constant: 14),
+            micRow.trailingAnchor.constraint(equalTo: devicesBody.trailingAnchor, constant: -14),
 
             separator.topAnchor.constraint(equalTo: micRow.bottomAnchor, constant: 10),
-            separator.leadingAnchor.constraint(equalTo: devicesCard.leadingAnchor, constant: 16),
-            separator.trailingAnchor.constraint(equalTo: devicesCard.trailingAnchor, constant: -16),
+            separator.leadingAnchor.constraint(equalTo: devicesBody.leadingAnchor, constant: 14),
+            separator.trailingAnchor.constraint(equalTo: devicesBody.trailingAnchor, constant: -14),
             separator.heightAnchor.constraint(equalToConstant: 1),
 
             cameraRow.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 10),
-            cameraRow.leadingAnchor.constraint(equalTo: devicesCard.leadingAnchor, constant: 16),
-            cameraRow.trailingAnchor.constraint(equalTo: devicesCard.trailingAnchor, constant: -16),
-            cameraRow.bottomAnchor.constraint(equalTo: devicesCard.bottomAnchor, constant: -16),
+            cameraRow.leadingAnchor.constraint(equalTo: devicesBody.leadingAnchor, constant: 14),
+            cameraRow.trailingAnchor.constraint(equalTo: devicesBody.trailingAnchor, constant: -14),
+            cameraRow.bottomAnchor.constraint(equalTo: devicesBody.bottomAnchor, constant: -12),
         ])
 
         // Card layout
         NSLayoutConstraint.activate([
-            networkCard.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 20),
-            networkCard.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-            networkCard.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
+            networkCard.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 16),
+            networkCard.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            networkCard.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
 
-            devicesCard.topAnchor.constraint(equalTo: networkCard.bottomAnchor, constant: 16),
-            devicesCard.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-            devicesCard.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
+            devicesCard.topAnchor.constraint(equalTo: networkCard.bottomAnchor, constant: 14),
+            devicesCard.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            devicesCard.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
             devicesCard.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -20),
         ])
     }
 
     // MARK: - Component Builders
 
-    private func createCard() -> UIView {
+    /// The web `.section-card`: a white card with a primary-tinted shadow and a
+    /// primary@0.10 header strip holding an icon, a title and an optional accessory.
+    /// Callers lay their content out inside `body`.
+    private func createSectionCard(icon: String, title: String, accessory: UIView? = nil) -> (card: UIView, body: UIView) {
+        let primary = CallStyle.theme.primary
+
+        // Outer view carries the shadow; the inner one clips to the rounded corners.
         let card = UIView()
-        card.backgroundColor = .white
-        card.layer.cornerRadius = 14
-        card.layer.borderWidth = 1
-        card.layer.borderColor = UIColor.systemGray5.cgColor
-        card.layer.shadowColor = UIColor.black.cgColor
-        card.layer.shadowOffset = CGSize(width: 0, height: 1)
+        card.backgroundColor = .clear
+        card.layer.shadowColor = primary.cgColor
+        card.layer.shadowOffset = CGSize(width: 0, height: 2)
         card.layer.shadowRadius = 4
-        card.layer.shadowOpacity = 0.06
+        card.layer.shadowOpacity = 0.15
         card.translatesAutoresizingMaskIntoConstraints = false
-        return card
-    }
 
-    private func createSectionHeader(icon: String, title: String) -> UIView {
-        let row = UIStackView()
-        row.axis = .horizontal
-        row.spacing = 8
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
+        let clip = UIView()
+        clip.backgroundColor = .white
+        clip.layer.cornerRadius = 12
+        clip.clipsToBounds = true
+        clip.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(clip)
 
-        let iconConfig = UIImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+        let header = UIView()
+        header.backgroundColor = primary.withAlphaComponent(0.1)
+        header.translatesAutoresizingMaskIntoConstraints = false
+        clip.addSubview(header)
+
+        let headerLine = UIView()
+        headerLine.backgroundColor = primary.withAlphaComponent(0.1)
+        headerLine.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(headerLine)
+
+        let iconConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
         let iconView = UIImageView(image: UIImage(systemName: icon, withConfiguration: iconConfig))
-        iconView.tintColor = textColor
-        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.tintColor = primary
+        iconView.contentMode = .scaleAspectFit
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
 
         let label = UILabel()
         label.text = title
-        label.font = UIFont.systemFont(ofSize: 14, weight: .bold)
-        label.textColor = textColor
-        label.translatesAutoresizingMaskIntoConstraints = false
+        label.font = UIFont.systemFont(ofSize: 14, weight: .semibold)
+        label.textColor = primary
 
-        row.addArrangedSubview(iconView)
-        row.addArrangedSubview(label)
-        return row
-    }
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-    private func createStatPill(label labelText: String, value: String, color: UIColor) -> UIView {
-        let pill = UIView()
-        pill.backgroundColor = pageBg
-        pill.layer.cornerRadius = 10
-        pill.layer.borderWidth = 1
-        pill.layer.borderColor = UIColor.systemGray5.cgColor
-        pill.translatesAutoresizingMaskIntoConstraints = false
-
-        let row = UIStackView()
+        let row = UIStackView(arrangedSubviews: [iconView, label, spacer])
         row.axis = .horizontal
-        row.spacing = 6
+        row.spacing = 10
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
-        pill.addSubview(row)
+        if let accessory = accessory {
+            row.addArrangedSubview(accessory)
+        }
+        header.addSubview(row)
+
+        let body = UIView()
+        body.backgroundColor = .white
+        body.translatesAutoresizingMaskIntoConstraints = false
+        clip.addSubview(body)
+
+        NSLayoutConstraint.activate([
+            clip.topAnchor.constraint(equalTo: card.topAnchor),
+            clip.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            clip.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            clip.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+
+            header.topAnchor.constraint(equalTo: clip.topAnchor),
+            header.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            header.heightAnchor.constraint(greaterThanOrEqualToConstant: 40),
+
+            row.topAnchor.constraint(equalTo: header.topAnchor, constant: 6),
+            row.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -6),
+            row.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 14),
+            row.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -10),
+
+            headerLine.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            headerLine.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            headerLine.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+            headerLine.heightAnchor.constraint(equalToConstant: 1),
+
+            body.topAnchor.constraint(equalTo: header.bottomAnchor),
+            body.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            body.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            body.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+        ])
+
+        return (card, body)
+    }
+
+    /// A light chip with a muted name and a coloured status badge, e.g.
+    /// "Quality [Good]". The badge and its label are recoloured by `applyStatus`.
+    private func createStatChip(label labelText: String) -> (view: UIView, valueLabel: UILabel, badge: UIView) {
+        let chip = UIView()
+        chip.backgroundColor = CallTheme.pageBackground
+        chip.layer.cornerRadius = 10
+        chip.translatesAutoresizingMaskIntoConstraints = false
 
         let nameLabel = UILabel()
         nameLabel.text = labelText
         nameLabel.font = UIFont.systemFont(ofSize: 13, weight: .medium)
-        nameLabel.textColor = textColor.withAlphaComponent(0.7)
+        nameLabel.textColor = CallTheme.textMuted
+        nameLabel.adjustsFontSizeToFitWidth = true
+        nameLabel.minimumScaleFactor = 0.8
 
-        let dot = UIView()
-        dot.backgroundColor = color
-        dot.layer.cornerRadius = 5
-        dot.tag = 1002
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 10),
-            dot.heightAnchor.constraint(equalToConstant: 10),
-        ])
+        let badge = UIView()
+        badge.layer.cornerRadius = 10
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        badge.setContentHuggingPriority(.required, for: .horizontal)
+        badge.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let valueLabel = UILabel()
-        valueLabel.text = value
-        valueLabel.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        valueLabel.textColor = color
-        valueLabel.tag = 1001
+        valueLabel.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        valueLabel.translatesAutoresizingMaskIntoConstraints = false
+        badge.addSubview(valueLabel)
 
-        row.addArrangedSubview(nameLabel)
-        row.addArrangedSubview(dot)
-        row.addArrangedSubview(valueLabel)
+        let row = UIStackView(arrangedSubviews: [nameLabel, badge])
+        row.axis = .horizontal
+        row.spacing = 6
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        chip.addSubview(row)
 
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: pill.topAnchor, constant: 10),
-            row.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -10),
-            row.centerXAnchor.constraint(equalTo: pill.centerXAnchor),
-            row.leadingAnchor.constraint(greaterThanOrEqualTo: pill.leadingAnchor, constant: 10),
+            valueLabel.topAnchor.constraint(equalTo: badge.topAnchor, constant: 3),
+            valueLabel.bottomAnchor.constraint(equalTo: badge.bottomAnchor, constant: -3),
+            valueLabel.leadingAnchor.constraint(equalTo: badge.leadingAnchor, constant: 8),
+            valueLabel.trailingAnchor.constraint(equalTo: badge.trailingAnchor, constant: -8),
+            badge.heightAnchor.constraint(equalToConstant: 20),
+
+            row.topAnchor.constraint(equalTo: chip.topAnchor, constant: 9),
+            row.bottomAnchor.constraint(equalTo: chip.bottomAnchor, constant: -9),
+            row.centerXAnchor.constraint(equalTo: chip.centerXAnchor),
+            row.leadingAnchor.constraint(greaterThanOrEqualTo: chip.leadingAnchor, constant: 8),
         ])
 
-        return pill
+        return (chip, valueLabel, badge)
+    }
+
+    private func applyStatus(text: String, tone: StatusTone, label: UILabel?, badge: UIView?) {
+        label?.text = text
+        label?.textColor = tone.text
+        badge?.backgroundColor = tone.fill
     }
 
     private func createDeviceRow(icon: String, text: String) -> UIView {
@@ -335,7 +415,8 @@ class CallSettingsViewController: UIViewController {
 
         let iconConfig = UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
         let iconView = UIImageView(image: UIImage(systemName: icon, withConfiguration: iconConfig))
-        iconView.tintColor = textColor.withAlphaComponent(0.5)
+        iconView.tintColor = CallStyle.theme.primary
+        iconView.contentMode = .scaleAspectFit
         iconView.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             iconView.widthAnchor.constraint(equalToConstant: 20),
@@ -344,7 +425,8 @@ class CallSettingsViewController: UIViewController {
         let label = UILabel()
         label.text = text
         label.font = UIFont.systemFont(ofSize: 14, weight: .regular)
-        label.textColor = textColor
+        label.textColor = CallTheme.textDark
+        label.numberOfLines = 0
         label.translatesAutoresizingMaskIntoConstraints = false
 
         row.addArrangedSubview(iconView)
@@ -365,53 +447,42 @@ class CallSettingsViewController: UIViewController {
             print("[NetworkDebug]   SDK stats — threshold: \(stats.threshold), quality: \(stats.quality)")
         }
         let isConnected = callState == .joined
-        let connColor: UIColor
+        let connTone: StatusTone
         let connText: String
 
         switch callState {
         case .joined:
-            connColor = .systemGreen
-            connText = "Connected"
+            connTone = .good
+            connText = L10n("Connected")
         case .joining:
-            connColor = .systemOrange
-            connText = "Connecting..."
+            connTone = .warning
+            connText = L10n("Connecting...")
         case .leaving:
-            connColor = .systemOrange
-            connText = "Leaving..."
+            connTone = .warning
+            connText = L10n("Leaving...")
         default:
-            connColor = .systemRed
-            connText = "Disconnected"
+            connTone = .bad
+            connText = L10n("Disconnected")
         }
 
-        connectivityLabel?.text = connText
-        connectivityLabel?.textColor = connColor
-        connectivityDot?.backgroundColor = connColor
+        applyStatus(text: connText, tone: connTone, label: connectivityLabel, badge: connectivityBadge)
 
         // Quality: try SDK stats first, fall back to cached quality, or show unknown if disconnected
         if !isConnected {
             // Not connected — quality is N/A
-            let naColor = UIColor.systemGray
-            qualityLabel?.text = "N/A"
-            qualityLabel?.textColor = naColor
-            qualityDot?.backgroundColor = naColor
+            applyStatus(text: L10n("N/A"), tone: .neutral, label: qualityLabel, badge: qualityBadge)
         } else if let stats = callClient.networkStatistics {
             // SDK has stats — use quality score (0-100) since threshold enum is unreliable
             let qualityScore = stats.quality
             let mapped = qualityFromScore(qualityScore)
-            let qColor = qualityColor(mapped)
 
-            qualityLabel?.text = qualityText(mapped)
-            qualityLabel?.textColor = qColor
-            qualityDot?.backgroundColor = qColor
+            applyStatus(text: qualityText(mapped), tone: qualityTone(mapped), label: qualityLabel, badge: qualityBadge)
             lastNetworkQuality = mapped
 
             print("[NetworkDebug]   using qualityScore: \(qualityScore), mapped: '\(mapped)'")
         } else {
             // Connected but no SDK stats yet — use cached quality from delegate callbacks
-            let qColor = qualityColor(lastNetworkQuality)
-            qualityLabel?.text = qualityText(lastNetworkQuality)
-            qualityLabel?.textColor = qColor
-            qualityDot?.backgroundColor = qColor
+            applyStatus(text: qualityText(lastNetworkQuality), tone: qualityTone(lastNetworkQuality), label: qualityLabel, badge: qualityBadge)
         }
 
         updateLastCheckedLabel()
@@ -438,7 +509,8 @@ class CallSettingsViewController: UIViewController {
     private func updateLastCheckedLabel() {
         let elapsed = Int(Date().timeIntervalSince(networkCheckTime))
         let nextIn = max(0, 30 - elapsed)
-        lastCheckedLabel?.text = "Last checked \(elapsed)s ago \u{00B7} Next in \(nextIn)s"
+        // Same pieces (and translation keys) as the web precall modal's footer line.
+        lastCheckedLabel?.text = "\(L10n("Last checked")) \(elapsed)s \(L10n("ago")) \u{00B7} \(L10n("Next in")) \(nextIn)s"
 
         if elapsed >= 30 {
             refreshNetworkStats()
@@ -449,28 +521,22 @@ class CallSettingsViewController: UIViewController {
     func updateNetworkStats(_ stats: NetworkStats) {
         let qualityScore = stats.quality // 0-100
         let mapped = qualityFromScore(qualityScore)
-        let qColor = qualityColor(mapped)
 
-        qualityLabel?.text = qualityText(mapped)
-        qualityLabel?.textColor = qColor
-        qualityDot?.backgroundColor = qColor
+        applyStatus(text: qualityText(mapped), tone: qualityTone(mapped), label: qualityLabel, badge: qualityBadge)
         lastNetworkQuality = mapped
 
         // Refresh connectivity state and timestamp
         networkCheckTime = Date()
         let isConnected = callClient.callState == .joined
-        connectivityLabel?.text = isConnected ? "Connected" : "Disconnected"
-        connectivityLabel?.textColor = isConnected ? .systemGreen : .systemRed
-        connectivityDot?.backgroundColor = isConnected ? .systemGreen : .systemRed
+        applyStatus(text: isConnected ? L10n("Connected") : L10n("Disconnected"),
+                    tone: isConnected ? .good : .bad,
+                    label: connectivityLabel, badge: connectivityBadge)
     }
 
     /// Fallback for legacy string-based quality updates
     func updateNetworkQuality(_ quality: String) {
         lastNetworkQuality = quality
-        let color = qualityColor(quality)
-        qualityLabel?.text = qualityText(quality)
-        qualityLabel?.textColor = color
-        qualityDot?.backgroundColor = color
+        applyStatus(text: qualityText(quality), tone: qualityTone(quality), label: qualityLabel, badge: qualityBadge)
     }
 
     // MARK: - Helpers
@@ -478,20 +544,20 @@ class CallSettingsViewController: UIViewController {
     /// Convert Daily SDK Threshold enum to display text
     private func thresholdText(_ threshold: Threshold) -> String {
         switch threshold {
-        case .good: return "Good"
-        case .low: return "Poor"
-        case .veryLow: return "Very Poor"
-        @unknown default: return "Unknown"
+        case .good: return L10n("Good")
+        case .low: return L10n("Poor")
+        case .veryLow: return L10n("Very Poor")
+        @unknown default: return L10n("Unknown")
         }
     }
 
-    /// Convert Daily SDK Threshold enum to display color
-    private func thresholdColor(_ threshold: Threshold) -> UIColor {
+    /// Convert Daily SDK Threshold enum to a status badge tone
+    private func thresholdTone(_ threshold: Threshold) -> StatusTone {
         switch threshold {
-        case .good: return .systemGreen
-        case .low: return .systemOrange
-        case .veryLow: return .systemRed
-        @unknown default: return .systemGray
+        case .good: return .good
+        case .low: return .warning
+        case .veryLow: return .bad
+        @unknown default: return .neutral
         }
     }
 
@@ -505,18 +571,18 @@ class CallSettingsViewController: UIViewController {
     /// Convert quality string to display text
     private func qualityText(_ quality: String) -> String {
         switch quality {
-        case "very-low": return "Very Poor"
-        case "low": return "Poor"
-        default: return "Good"
+        case "very-low": return L10n("Very Poor")
+        case "low": return L10n("Poor")
+        default: return L10n("Good")
         }
     }
 
-    /// Fallback: convert legacy string quality to color
-    private func qualityColor(_ quality: String) -> UIColor {
+    /// Convert quality string to a status badge tone
+    private func qualityTone(_ quality: String) -> StatusTone {
         switch quality {
-        case "very-low": return .systemRed
-        case "low": return .systemOrange
-        default: return .systemGreen
+        case "very-low": return .bad
+        case "low": return .warning
+        default: return .good
         }
     }
 
@@ -525,13 +591,13 @@ class CallSettingsViewController: UIViewController {
         if let input = session.currentRoute.inputs.first {
             return input.portName
         }
-        return "Default Microphone"
+        return L10n("Default Microphone")
     }
 
     private func getCameraName() -> String {
         let camEnabled = callClient.inputs.camera.isEnabled
-        if !camEnabled { return "Camera Off" }
-        return "Front Camera"
+        if !camEnabled { return L10n("Camera Off") }
+        return L10n("Front Camera")
     }
 
     // MARK: - Actions

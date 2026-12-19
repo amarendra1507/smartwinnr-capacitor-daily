@@ -34,12 +34,20 @@ extension DailyCallViewController {
 
     func updateScreenShareButton() {
         DispatchQueue.main.async {
+            // Web dock: white "Screen" button in the theme colour; red "Stop Share" while sharing
+            let config = UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
             if self.isScreenSharingActive {
-                self.newScreenShareButton.setTitle("STOP SCREEN SHARE", for: .normal)
-                self.newScreenShareButton.backgroundColor = UIColor.systemRed
+                self.newScreenShareButton.setTitle(L10n("Stop Share"), for: .normal)
+                self.newScreenShareButton.setImage(UIImage(systemName: "stop.fill", withConfiguration: config), for: .normal)
+                self.newScreenShareButton.setTitleColor(.white, for: .normal)
+                self.newScreenShareButton.tintColor = .white
+                self.newScreenShareButton.backgroundColor = CallTheme.danger
             } else {
-                self.newScreenShareButton.setTitle("SCREEN SHARE", for: .normal)
-                self.newScreenShareButton.backgroundColor = UIColor.systemBlue
+                self.newScreenShareButton.setTitle(L10n("Screen"), for: .normal)
+                self.newScreenShareButton.setImage(UIImage(systemName: "square.and.arrow.up", withConfiguration: config), for: .normal)
+                self.newScreenShareButton.setTitleColor(CallStyle.theme.primary, for: .normal)
+                self.newScreenShareButton.tintColor = CallStyle.theme.primary
+                self.newScreenShareButton.backgroundColor = .white
             }
         }
     }
@@ -66,7 +74,7 @@ extension DailyCallViewController {
 
                     case .failure(let error):
                         print("Failed to stop screen share: \(error.localizedDescription)")
-                        self.showAlert(message: "Failed to stop screen share: \(error.localizedDescription)")
+                        self.showAlert(message: L10n("Failed to stop screen share: {{error}}", ["error": error.localizedDescription]))
                     }
                 }
             }
@@ -108,7 +116,7 @@ extension DailyCallViewController: ScreenShareModalDelegate {
         }
 
         let broadcastPicker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
-        broadcastPicker.preferredExtension = "com.quizprompt.app.ScreenBroadcast"
+        broadcastPicker.preferredExtension = broadcastExtensionId
         broadcastPicker.showsMicrophoneButton = false
 
         broadcastPicker.alpha = 0.01

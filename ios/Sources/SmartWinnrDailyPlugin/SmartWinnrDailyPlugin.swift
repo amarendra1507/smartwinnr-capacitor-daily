@@ -108,6 +108,17 @@ public class SmartWinnrDailyPlugin: CAPPlugin, CAPBridgedPlugin {
         let documentTitle = firstResource?.displayName
         let isDocumentShareEnabled = isSharableResourcesAvailable && firstResource != nil
 
+        // Look and text of the call UI (all optional; missing values keep the
+        // classic SmartWinnr blue and English text). See CallTheme.swift.
+        let themeOptions: [String: Any]? = call.getObject("theme").map { $0 as [String: Any] }
+        let brandingOptions: [String: Any]? = call.getObject("branding").map { $0 as [String: Any] }
+        let labelOptions = call.getObject("labels") ?? [:]
+        var labels: [String: String] = [:]
+        for (key, value) in labelOptions {
+            if let text = value as? String, !text.isEmpty { labels[key] = text }
+        }
+        let broadcastExtensionId = call.getString("broadcastExtensionId")
+
         print("=== SmartWinnrDailyPlugin joinCall ===")
         print("  url: \(urlString)")
         print("  token: \(tokenString.prefix(20))...")
@@ -125,6 +136,11 @@ public class SmartWinnrDailyPlugin: CAPPlugin, CAPBridgedPlugin {
 
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
+
+            // Set before the view controller loads its views.
+            CallStyle.theme = CallTheme(dict: themeOptions)
+            CallStyle.branding = CallBranding(dict: brandingOptions)
+            CallStyle.labels = labels
 
             // Create and initialize the view controller
             let viewController = DailyCallViewController(
@@ -146,6 +162,17 @@ public class SmartWinnrDailyPlugin: CAPPlugin, CAPBridgedPlugin {
 
             // Native pre-call screen (device selection + mic check) before join.
             viewController.showPreCall = showPreCall
+            if let broadcastExtensionId = broadcastExtensionId, !broadcastExtensionId.isEmpty {
+                viewController.broadcastExtensionId = broadcastExtensionId
+            }
+
+            viewController.onJoined = { [weak self] in
+                self?.notifyListeners("onJoined", data: [:])
+            }
+
+            viewController.onLeft = { [weak self] in
+                self?.notifyListeners("onLeft", data: [:])
+            }
 
             // Configure document share (opt-in; existing setup untouched when false)
             viewController.isDocumentShareEnabled = isDocumentShareEnabled
